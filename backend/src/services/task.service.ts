@@ -4,12 +4,15 @@ import { Project } from "../models/Project.js";
 import { AppError } from "../utils/AppError.js";
 import { JwtPayload } from "../utils/jwt.js";
 import { generateTaskKey } from "../utils/taskKey.js";
+import { wouldCreateCycle } from "../utils/dependencies.js";
+import { deleteTaskAttachments } from "./attachment.service.js";
 import {
   CreateTaskInput,
   UpdateTaskInput,
   ListTasksQuery,
 } from "../validators/task.validator.js";
-
+import { Comment } from "../models/Comment.js";
+import { notifyTaskAssigned } from "./notification.service.js";
 const POPULATE = [
   { path: "assignee", select: "name email avatar" },
   { path: "reporter", select: "name email avatar" },
@@ -19,7 +22,7 @@ const POPULATE = [
  * Ensures the current user is a member of the given project (and same org).
  * Throws 404 if not found so we don't leak existence.
  */
-const assertProjectAccess = async (projectId: string, auth: JwtPayload) => {
+export const assertProjectAccess = async (projectId: string, auth: JwtPayload) => {
   const project = await Project.findOne({
     _id: projectId,
     organization: auth.organizationId,
@@ -34,6 +37,45 @@ const assertProjectAccess = async (projectId: string, auth: JwtPayload) => {
   }
   return project;
 };
+/**
+ * Checks a list of dependency ids and returns them as ObjectIds.
+ * They must be other tasks of the same project and must not form a loop.
+ */
+const resolveDependencies = async (
+  taskId: string | null,
+  projectId: string,
+  ids: string[],
+  auth: JwtPayload
+): Promise<Types.ObjectId[]> => {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return [];
+
+  if (taskId && unique.includes(taskId)) {
+    throw new AppError("A task cannot depend on itself", 400);
+  }
+
+  const found = await Task.countDocuments({
+    _id: { $in: unique },
+    project: projectId,
+    organization: auth.organizationId,
+  });
+  if (found !== unique.length) {
+    throw new AppError("Dependencies must be tasks from the same project", 400);
+  }
+
+  if (taskId) {
+    const tasks = await Task.find({ project: projectId }).select("dependsOn").lean();
+    const graph = new Map(
+      tasks.map((t) => [t._id.toString(), (t.dependsOn ?? []).map((d) => d.toString())])
+    );
+    if (wouldCreateCycle(graph, taskId, unique)) {
+      throw new AppError("That would create a circular dependency", 400);
+    }
+  }
+
+  return unique.map((id) => new Types.ObjectId(id));
+};
+
 export const createTask = async (
   projectId: string,
   input: CreateTaskInput,
@@ -50,7 +92,7 @@ export const createTask = async (
       throw new AppError("Assignee is not a member of this project", 400);
     }
   }
-
+  const dependsOn = await resolveDependencies(null, projectId, input.dependsOn ?? [], auth);
   const key = await generateTaskKey(projectId, project.key);
 
   // Put new tasks at the top of their status column
@@ -72,6 +114,8 @@ export const createTask = async (
     status: input.status,
     priority: input.priority,
     labels: input.labels,
+    dependsOn,
+    startDate: input.startDate ? new Date(input.startDate) : undefined,
     dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
     key,
     project: new Types.ObjectId(projectId),
@@ -80,8 +124,10 @@ export const createTask = async (
     position,
   });
 
-  return task.populate(POPULATE);
-};
+  // Tell the assignee they got a new task (skipped when you assign it to yourself)
+  if (input.assignee) await notifyTaskAssigned(task, input.assignee, auth);
+
+  return task.populate(POPULATE);};
 
 export const listTasks = async (
   projectId: string,
@@ -139,9 +185,17 @@ export const updateTask = async (
     );
     if (!isMember) throw new AppError("Assignee is not a project member", 400);
   }
-
+  if (input.dependsOn !== undefined) {
+    task.dependsOn = await resolveDependencies(
+      task._id.toString(),
+      task.project.toString(),
+      input.dependsOn,
+      auth
+    );
+  }
   if (input.title !== undefined) task.title = input.title;
   if (input.description !== undefined) task.description = input.description;
+  const previousAssignee = task.assignee?.toString();
   if (input.assignee !== undefined) {
     task.assignee = input.assignee ? new Types.ObjectId(input.assignee) : undefined;
   }
@@ -163,6 +217,12 @@ export const updateTask = async (
   }
 
   await task.save();
+
+  // Tell the new assignee, but only when the assignee actually changed
+  if (input.assignee && input.assignee !== previousAssignee) {
+    await notifyTaskAssigned(task, input.assignee, auth);
+  }
+
   return task.populate(POPULATE);
 };
 
@@ -186,6 +246,35 @@ export const deleteTask = async (
   if (!isOwner && !isReporter && auth.role !== "admin") {
     throw new AppError("Only the reporter, project owner, or admin can delete this task", 403);
   }
+    // Other tasks must stop waiting for a task that no longer exists
+    // Comments belong to the task, so remove them with it
+  await Comment.deleteMany({ task: task._id });
+  await deleteTaskAttachments(task._id);
+  await Task.updateMany({ dependsOn: task._id }, { $pull: { dependsOn: task._id } });
 
   await task.deleteOne();
+};
+
+/**
+ * Every task assigned to the signed-in user, across the (non-archived)
+ * projects they are a member of, with the project info needed to show it.
+ */
+export const listMyTasks = async (auth: JwtPayload) => {
+  const userId = new Types.ObjectId(auth.userId);
+  const organization = new Types.ObjectId(auth.organizationId);
+
+  const projects = await Project.find({
+    organization,
+    members: userId,
+    status: { $ne: "archived" },
+  }).select("_id");
+
+  return Task.find({
+    organization,
+    assignee: userId,
+    project: { $in: projects.map((p) => p._id) },
+  })
+    .populate("project", "name key color")
+    .sort({ updatedAt: -1 })
+    .limit(500);
 };

@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { getApiErrorMessage } from "@/lib/api";
 import { taskService } from "@/services/task.service";
 import { tasksKey } from "@/hooks/useTasks";
+import { myTasksKey } from "@/hooks/useMyTasks";
 import type { Task, UpdateTaskPayload } from "@/types/task";
 
 export const taskKey = (taskId: string) => ["task", taskId] as const;
@@ -23,6 +24,7 @@ export function useUpdateTask(taskId: string) {
     onSuccess: (task: Task) => {
       queryClient.setQueryData(taskKey(taskId), task);
       queryClient.invalidateQueries({ queryKey: tasksKey(task.project) });
+      queryClient.invalidateQueries({ queryKey: myTasksKey });
     },
     onError: (err) => toast.error(getApiErrorMessage(err)),
   });

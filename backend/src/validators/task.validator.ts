@@ -10,6 +10,8 @@ export const createTaskSchema = z.object({
     status: z.enum(["todo", "in_progress", "review", "done"]).optional(),
     priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
     labels: z.array(z.string().trim().max(30)).max(10).optional(),
+    dependsOn: z.array(objectId).max(20).optional(),
+    startDate: z.string().datetime().optional().nullable(),
     dueDate: z.string().datetime().optional().nullable(),
   }),
   params: z.object({ projectId: objectId }),

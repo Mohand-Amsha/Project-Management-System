@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { TaskDependencies } from "@/components/tasks/TaskDependencies";
 import { useDeleteTask, useUpdateTask } from "@/hooks/useTask";
 import { TASK_COLUMNS, TASK_PRIORITIES } from "@/lib/constants";
 import { formatDate } from "@/lib/format";
@@ -51,6 +52,8 @@ export function TaskDetailPanel({
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
   const [assignee, setAssignee] = useState(task.assignee?._id ?? "");
   const [dueDate, setDueDate] = useState(toDateInput(task.dueDate));
+  const [startDate, setStartDate] = useState(toDateInput(task.startDate));
+  const [dependsOn, setDependsOn] = useState<string[]>(task.dependsOn ?? []);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Keep the current assignee selectable even if they are no longer a project member
@@ -65,7 +68,9 @@ export function TaskDetailPanel({
     status !== task.status ||
     priority !== task.priority ||
     assignee !== (task.assignee?._id ?? "") ||
+    startDate !== toDateInput(task.startDate) ||
     dueDate !== toDateInput(task.dueDate);
+    dependsOn.join(",") !== (task.dependsOn ?? []).join(",");
   const titleValid = title.trim().length >= 2;
 
   const handleSave = () => {
@@ -76,7 +81,9 @@ export function TaskDetailPanel({
         status,
         priority,
         assignee: assignee || null,
+        startDate: fromDateInput (startDate) ,
         dueDate: fromDateInput(dueDate),
+        dependsOn,
       },
       { onSuccess: () => toast.success("Task updated") }
     );
@@ -101,34 +108,27 @@ export function TaskDetailPanel({
       </Link>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
-        <div className="space-y-5">
-          <div className="space-y-2">
-            <span className="text-xs font-mono text-muted-foreground">{task.key}</span>
-            <Input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              aria-label="Task title"
-              className="h-11 text-lg font-semibold"
-              maxLength={200}
-            />
-            {!titleValid && (
-              <p className="text-xs text-destructive">Title must be at least 2 characters.</p>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="task-description">Description</Label>
-            <Textarea
-              id="task-description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Add more details..."
-              rows={10}
-              maxLength={5000}
-            />
-          </div>
-        </div>
-
+                    <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="task-start">Start date</Label>
+                <Input
+                  id="task-start"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="task-due">Due date</Label>
+                <Input
+                  id="task-due"
+                  type="date"
+                  value={dueDate}
+                  min={startDate || undefined}
+                  onChange={(e) => setDueDate(e.target.value)}
+                />
+              </div>
+            </div>
         <Card className="h-fit">
           <CardContent className="space-y-4 p-4">
             <div className="space-y-1.5">

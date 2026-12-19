@@ -13,7 +13,9 @@ type CreateBody = {
   status?: "todo" | "in_progress" | "review" | "done";
   priority?: "low" | "medium" | "high" | "urgent";
   labels?: string[];
+  startDate?: string | null ;
   dueDate?: string | null;
+  dependsOn?: string[];
 };
 type UpdateBody = Partial<CreateBody> & { position?: number };
 type ListQuery = ListTasksQuery;
@@ -100,4 +102,10 @@ export const remove = async (
   } catch (err) {
     next(err);
   }
+};
+
+export const mine = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) throw new AppError("Not authenticated", 401);
+  const tasks = await taskService.listMyTasks(req.user);
+  res.status(200).json({ success: true, count: tasks.length, data: tasks });
 };

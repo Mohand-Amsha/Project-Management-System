@@ -67,3 +67,15 @@ export const me = async (
     next(err);
   }
 };
+
+export const updateMe = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) throw new AppError("Not authenticated", 401);
+  const user = await authService.updateProfile(req.user.userId, req.body);
+  res.status(200).json({ success: true, data: user });
+};
+
+export const changePassword = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) throw new AppError("Not authenticated", 401);
+  await authService.changePassword(req.user.userId, req.body);
+  res.status(200).json({ success: true, message: "Password updated" });
+};

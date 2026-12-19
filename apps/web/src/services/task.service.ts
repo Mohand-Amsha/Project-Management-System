@@ -1,5 +1,5 @@
 import { api, ApiResponse } from "@/lib/api";
-import type { CreateTaskPayload, Task, UpdateTaskPayload } from "@/types/task";
+import type { CreateTaskPayload,MyTask ,Task, UpdateTaskPayload } from "@/types/task";
 
 export const taskService = {
   // Backend route: POST /api/projects/:projectId/tasks
@@ -10,6 +10,10 @@ export const taskService = {
 
   list: async (projectId: string): Promise<Task[]> => {
     const { data } = await api.get<ApiResponse<Task[]>>(`/api/projects/${projectId}/tasks`);
+    return data.data;
+  },
+  mine: async (): Promise<MyTask[]> => {
+    const { data } = await api.get<ApiResponse<MyTask[]>>(`/api/tasks/mine`);
     return data.data;
   },
 

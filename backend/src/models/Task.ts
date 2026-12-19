@@ -16,6 +16,9 @@ export interface ITask extends Document {
   priority: TaskPriority;
   position: number;         // ordering within its status column
   labels: string[];
+    /** Tasks that must finish before this one can start */
+  dependsOn: Types.ObjectId[];
+  startDate?: Date;
   dueDate?: Date;
   completedAt?: Date;
   createdAt: Date;
@@ -86,6 +89,10 @@ const taskSchema = new Schema<ITask>(
     labels: {
       type: [String],
       default: [],
+    },
+    dependsOn: [{ type: Schema.Types.ObjectId, ref: "Task" }],
+    startDate: {
+      type: Date,
     },
     dueDate: {
       type: Date,

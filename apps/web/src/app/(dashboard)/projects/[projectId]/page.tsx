@@ -1,17 +1,30 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Users } from "lucide-react";
+import { CalendarRange , KanbanSquare, List, Users } from "lucide-react";
 
 import { LoadingSpinner } from "@/components/shared/LoadingSpinner";
 import { CreateTaskDialog } from "@/components/tasks/CreateTaskDialog";
 import { KanbanBoard } from "@/components/tasks/KanbanBoard";
+import { TaskListView } from "@/components/tasks/TaskListView";
+import { TaskTimelineView } from "@/components/tasks/TaskTimelineView";
 import { useProject } from "@/hooks/useProject";
 import { useTasks } from "@/hooks/useTasks";
+import { cn } from "@/lib/utils";
+
+type View = "board" | "list" | "timeline";
+
+const VIEWS: { value: View; label: string; icon: typeof List }[] = [
+  { value: "board", label: "Board", icon: KanbanSquare },
+  { value: "list", label: "List", icon: List },
+  { value: "timeline", label: "Timeline", icon: CalendarRange },
+];
 
 export default function ProjectDetailPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const [view, setView] = useState<View>("board");
 
   const { data: project, isLoading: projectLoading } = useProject(projectId);
   const { data: tasks, isLoading: tasksLoading, isError: tasksError } = useTasks(projectId);
@@ -43,12 +56,34 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
+      <div className="inline-flex rounded-lg border bg-muted/40 p-1" role="tablist" aria-label="Task view">
+        {VIEWS.map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={view === value}
+            onClick={() => setView(value)}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+              view === value && "bg-background text-foreground shadow-sm"
+            )}
+          >
+            <Icon className="h-4 w-4" /> {label}
+          </button>
+        ))}
+      </div>
+
       {tasksLoading ? (
         <LoadingSpinner />
       ) : tasksError ? (
         <div className="text-red-500">Failed to load tasks.</div>
       ) : (
-        <KanbanBoard projectId={project._id} tasks={tasks ?? []} />
+        <>
+          {view === "board" && <KanbanBoard projectId={project._id} tasks={tasks ?? []} />}
+          {view === "list" && <TaskListView projectId={project._id} tasks={tasks ?? []} />}
+          {view === "timeline" && <TaskTimelineView projectId={project._id} tasks={tasks ?? []} />}
+        </>
       )}
     </div>
   );

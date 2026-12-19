@@ -23,6 +23,9 @@ export interface Task {
   labels?: string[];
   /** Ordering inside a status column; may be fractional or negative */
   position: number;
+    /** Ids of tasks that must finish before this one can start */
+  dependsOn?: string[];
+  startDate?: string | null ;
   dueDate?: string | null;
   completedAt?: string | null;
   createdAt: string;
@@ -43,8 +46,17 @@ export interface UpdateTaskPayload {
   priority?: TaskPriority;
   /** Member id, or null to unassign */
   assignee?: string | null;
+  /** Ids of tasks that must finish before this one can start */
+  dependsOn?: string[];
   /** ISO datetime, or null to clear */
+  startDate?: string | null;
   dueDate?: string | null;
   labels?: string[];
   position?: number;
 }
+
+
+/** A task from "My Tasks": the project is populated so we can show its name and colour */
+export type MyTask = Omit<Task, "project"> & {
+  project: { _id: string; name: string; key: string; color: string };
+};

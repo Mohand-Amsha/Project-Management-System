@@ -20,6 +20,16 @@ export interface LoginPayload {
   password: string;
 }
 
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
+}
+
 export const authService = {
   register: async (payload: RegisterPayload): Promise<AuthResponse> => {
     const { data } = await api.post<ApiResponse<AuthResponse>>(
@@ -53,5 +63,13 @@ export const authService = {
   me: async (): Promise<User> => {
     const { data } = await api.get<ApiResponse<User>>("/api/auth/me");
     return data.data;
+  },
+  updateProfile: async (payload: { name: string }): Promise<User> => {
+    const { data } = await api.patch<ApiResponse<User>>("/api/auth/me", payload);
+    return data.data;
+  },
+
+  changePassword: async (payload: ChangePasswordPayload): Promise<void> => {
+    await api.post("/api/auth/change-password", payload);
   },
 };

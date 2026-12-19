@@ -117,6 +117,26 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* Chart colours (dashboard). Blue ramp, light -> dark in workflow order. */
+.viz-root {
+  --viz-ord-1: #84b9f3;
+  --viz-ord-2: #519ced;
+  --viz-ord-3: #257de0;
+  --viz-ord-4: #1757ac;
+  --viz-grid: #e7e7e7;
+  --viz-baseline: #c2c2c2;
+  --viz-ink-2: #666666;
+}
+.dark .viz-root {
+  --viz-ord-1: #1757ac;
+  --viz-ord-2: #257de0;
+  --viz-ord-3: #519ced;
+  --viz-ord-4: #84b9f3;
+  --viz-grid: #303030;
+  --viz-baseline: #474747;
+  --viz-ink-2: #9c9c9c;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

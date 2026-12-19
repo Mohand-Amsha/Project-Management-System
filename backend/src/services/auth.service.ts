@@ -10,8 +10,13 @@ import {
   JwtPayload,
 } from "../utils/jwt.js";
 import { hashInviteToken } from "../utils/inviteToken.js";
-import { RegisterInput, LoginInput, AcceptInviteInput } from "../validators/auth.validator.js";
-
+import {
+  RegisterInput,
+  LoginInput,
+  AcceptInviteInput,
+  UpdateProfileInput,
+  ChangePasswordInput,
+} from "../validators/auth.validator.js";
 interface AuthResult {
   user: Partial<IUser>;
   accessToken: string;
@@ -135,4 +140,23 @@ export const acceptInvite = async (input: AcceptInviteInput): Promise<AuthResult
     await Invite.updateOne({ _id: invite._id }, { status: "pending", $unset: { acceptedAt: 1 } });
     throw err;
   }
+};
+
+export const updateProfile = async (userId: string, input: UpdateProfileInput) => {
+  const user = await User.findById(userId);
+  if (!user) throw new AppError("User not found", 404);
+  user.name = input.name;
+  await user.save();
+  return getCurrentUser(userId);
+};
+
+export const changePassword = async (userId: string, input: ChangePasswordInput) => {
+  const user = await User.findById(userId).select("+password");
+  if (!user) throw new AppError("User not found", 404);
+
+  const ok = await user.comparePassword(input.currentPassword);
+  if (!ok) throw new AppError("Current password is incorrect", 400);
+
+  user.password = input.newPassword; // hashed by the pre-save hook
+  await user.save();
 };

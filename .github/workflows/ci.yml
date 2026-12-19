@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel an older run of the same branch when a newer commit arrives
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (types + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --workspace=backend
+      - name: Type check and compile
+        run: npm run build --workspace=backend
+      - name: Tests
+        run: npm test --workspace=backend
+
+  web:
+    name: Web (lint, types, tests, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --workspace=web
+      - name: Lint
+        run: npm run lint --workspace=web
+      - name: Type check
+        run: npm run typecheck --workspace=web
+      - name: Tests
+        run: npm test --workspace=web
+      - name: Build
+        run: npm run build --workspace=web
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:5050
+          NEXT_TELEMETRY_DISABLED: 1
+
+  docker:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    needs: [backend, web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both images
+        run: docker compose build
+        env:
+          # Placeholders: only needed so the compose file can be read. Nothing is started.
+          JWT_SECRET: ci-placeholder
+          JWT_REFRESH_SECRET: ci-placeholder

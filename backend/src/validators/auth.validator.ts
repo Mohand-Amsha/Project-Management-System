@@ -36,6 +36,30 @@ export const acceptInviteSchema = z.object({
   }),
 });
 
+export const updateProfileSchema = z.object({
+  body: z.object({
+    name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
+  }),
+});
+
+export const changePasswordSchema = z.object({
+  body: z
+    .object({
+      currentPassword: z.string().min(1, "Current password is required"),
+      newPassword: z
+        .string()
+        .min(8, "Password must be at least 8 characters")
+        .max(72, "Password is too long"),
+    })
+    .refine((b) => b.currentPassword !== b.newPassword, {
+      message: "New password must be different from the current one",
+      path: ["newPassword"],
+    }),
+});
+
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>["body"];
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>["body"];
+
 export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>["body"];
 export type RegisterInput = z.infer<typeof registerSchema>["body"];
 export type LoginInput = z.infer<typeof loginSchema>["body"];
