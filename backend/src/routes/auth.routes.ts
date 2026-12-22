@@ -9,11 +9,13 @@ import {
   acceptInviteSchema,
   updateProfileSchema,
   changePasswordSchema,
+  refreshSchema,
 } from "../validators/auth.validator.js";
 const router = Router();
 
 router.post("/register", validate(registerSchema), authController.register);
 router.post("/login", validate(loginSchema), authController.login);
+router.post("/refresh", validate(refreshSchema), authController.refresh);
 router.get("/me", protect, authController.me);
 router.patch("/me", protect, validate(updateProfileSchema), authController.updateMe);router.post("/change-password", protect, validate(changePasswordSchema), authController.changePassword);
 

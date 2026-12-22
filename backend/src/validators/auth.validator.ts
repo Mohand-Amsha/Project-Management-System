@@ -25,6 +25,13 @@ export const inviteInfoSchema = z.object({
   params: z.object({ token: inviteToken }),
 });
 
+export const refreshSchema = z.object({
+  body: z.object({
+    refreshToken: z.string().min(1, "Refresh token is required"),
+  }),
+});
+
+
 export const acceptInviteSchema = z.object({
   body: z.object({
     token: inviteToken,
@@ -63,3 +70,4 @@ export type ChangePasswordInput = z.infer<typeof changePasswordSchema>["body"];
 export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>["body"];
 export type RegisterInput = z.infer<typeof registerSchema>["body"];
 export type LoginInput = z.infer<typeof loginSchema>["body"];
+export type RefreshInput = z.infer<typeof refreshSchema>["body"];

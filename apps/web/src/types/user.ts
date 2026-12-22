@@ -27,6 +27,8 @@ export interface Invite {
 export interface CreatedInvite {
   invite: Invite;
   inviteUrl: string;
+  /** true when the invitation email was handed to the mail server */
+  emailSent: boolean;
 }
 
 /** Public info shown on the accept-invite page. */

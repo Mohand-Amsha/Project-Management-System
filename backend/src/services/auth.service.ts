@@ -7,11 +7,13 @@ import { slugify, uniqueSlug } from "../utils/slug.js";
 import {
   signAccessToken,
   signRefreshToken,
+  verifyRefreshToken,
   JwtPayload,
 } from "../utils/jwt.js";
 import { hashInviteToken } from "../utils/inviteToken.js";
 import {
   RegisterInput,
+  RefreshInput, 
   LoginInput,
   AcceptInviteInput,
   UpdateProfileInput,
@@ -89,6 +91,19 @@ export const loginUser = async (input: LoginInput): Promise<AuthResult> => {
   const tokens = buildTokens(user);
   return { user: sanitizeUser(user), ...tokens };
 };
+
+/**
+ * Trades a valid refresh token for a fresh pair of tokens.
+ * The user is loaded again from the database, so a changed role is picked up
+ * and a deactivated account can no longer stay signed in.
+ */
+export const refreshSession = async (input: RefreshInput) => {
+  const payload = verifyRefreshToken(input.refreshToken);
+  const user = await User.findById(payload.userId);
+  if (!user || !user.isActive) throw new AppError("Invalid or expired refresh token", 401);
+  return buildTokens(user);
+};
+
 
 export const getCurrentUser = async (userId: string) => {
   const user = await User.findById(userId).populate("organization", "name slug plan");

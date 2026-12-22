@@ -11,6 +11,7 @@ import { myTasksKey } from "@/hooks/useMyTasks";
 import { notificationsKey } from "@/hooks/useNotifications";
 import { tasksKey } from "@/hooks/useTasks";
 import { tokenStorage } from "@/lib/auth";
+import { refreshSession } from "@/lib/api";
 import type { AppNotification } from "@/types/notification";
 
 const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5050";
@@ -33,6 +34,19 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     const socket = io(SOCKET_URL, {
       auth: (cb) => cb({ token: tokenStorage.getAccess() }),
     });
+
+        // The server rejects an expired token while connecting. Get a new one and try again, once.
+    let retried = false;
+    socket.on("connect", () => {
+      retried = false;
+    });
+    socket.on("connect_error", async (err) => {
+      if (err.message !== "unauthorized" || retried) return;
+      retried = true;
+      const token = await refreshSession().catch(() => null);
+      if (token) socket.connect();
+    });
+
 
     socket.on("notification:new", (n: AppNotification) => {
       queryClient.invalidateQueries({ queryKey: notificationsKey });

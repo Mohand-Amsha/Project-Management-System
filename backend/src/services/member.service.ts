@@ -56,15 +56,17 @@ export const createInvite = async (input: CreateInviteInput, auth: JwtPayload) =
   });
 
   const inviteUrl = `${process.env.CLIENT_URL || "http://localhost:3000"}/accept-invite?token=${token}`;
-  await sendInviteEmail({
+  const emailSent = await sendInviteEmail({
     to: email,
     inviteUrl,
     organizationName: organization.name,
     invitedByName: inviter.name,
+    expiresInDays: INVITE_TTL_MS / (24 * 60 * 60 * 1000),
   });
 
-  // The raw token is only ever returned here, once
-  return { invite: toPublicInvite(invite), inviteUrl };
+  // The raw token is only ever returned here, once.
+  // emailSent tells the page whether to say "we emailed them" or "copy this link".
+  return { invite: toPublicInvite(invite), inviteUrl, emailSent };
 };
 
 export const listInvites = async (auth: JwtPayload) => {
@@ -118,4 +120,4 @@ export const updateMember = async (
   if (!user) throw new AppError("Member not found", 404);
 
   return user;
-};
+}; 

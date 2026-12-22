@@ -27,6 +27,7 @@ export function InviteMemberDialog({ canInvitePm }: { canInvitePm: boolean }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InviteRole>("member");
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [emailSent, setEmailSent] = useState(false);
   const [copied, setCopied] = useState(false);
   const create = useCreateInvite();
 
@@ -34,6 +35,7 @@ export function InviteMemberDialog({ canInvitePm }: { canInvitePm: boolean }) {
     setEmail("");
     setRole("member");
     setInviteUrl(null);
+    setEmailSent(false);
     setCopied(false);
   };
 
@@ -46,8 +48,12 @@ export function InviteMemberDialog({ canInvitePm }: { canInvitePm: boolean }) {
     e.preventDefault();
     create.mutate(
       { email: email.trim(), role },
-      { onSuccess: (result) => setInviteUrl(result.inviteUrl) }
-    );
+      {
+        onSuccess: (result) => {
+          setInviteUrl(result.inviteUrl);
+          setEmailSent(result.emailSent);
+        },
+      }    );
   };
 
   const copy = async () => {
@@ -78,8 +84,18 @@ export function InviteMemberDialog({ canInvitePm }: { canInvitePm: boolean }) {
         {inviteUrl ? (
           <div className="space-y-3">
             <p className="text-sm">
-              Invitation created for <span className="font-medium">{email}</span>. Email sending
-              isn&apos;t set up yet, so send them this link yourself:
+              {emailSent ? (
+                <>
+                  We emailed an invitation to <span className="font-medium">{email}</span>. You can
+                  also send them this link yourself:
+                </>
+              ) : (
+                <>
+                  Invitation created for <span className="font-medium">{email}</span>. The email
+                  could not be sent (email isn&apos;t set up, or the mail server refused it), so
+                  send them this link yourself:
+                </>
+              )}
             </p>
             <div className="flex gap-2">
               <Input readOnly value={inviteUrl} onFocus={(e) => e.currentTarget.select()} />

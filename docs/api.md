@@ -20,6 +20,8 @@ Roles: **admin**, **pm** (project manager), **member**.
 | --- | --- | --- | --- |
 | POST | `/api/auth/register` | public | Create an organization and its first admin |
 | POST | `/api/auth/login` | public | Sign in, returns tokens and the user |
+
+| POST | `/api/auth/refresh` | public | Send `{ "refreshToken": "..." }`, get a new access token and refresh token |
 | GET | `/api/auth/me` | any | The signed-in user |
 | PATCH | `/api/auth/me` | any | Update your name |
 | POST | `/api/auth/change-password` | any | Change your password |

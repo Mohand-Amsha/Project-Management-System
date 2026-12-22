@@ -131,6 +131,8 @@ The web app reads the API address from `NEXT_PUBLIC_API_URL` (default `http://lo
 | `JWT_REFRESH_EXPIRES_IN` | no | Refresh token lifetime, default `7d` |
 | `CLIENT_URL` | no | Allowed browser origin (CORS) and base of invite links, default `http://localhost:3000` |
 | `PORT` | no | API port, default `5050` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | no | Mail server used to email invitations. Leave `SMTP_HOST` empty to disable email |
+| `MAIL_FROM` | no | Sender of the emails, e.g. `ProjectFlow <no-reply@yourdomain.com>` |
 | `UPLOAD_DIR` | no | Where uploaded files are stored, default `./uploads` |
 
 ## Tests
@@ -150,7 +152,7 @@ The tests use [Vitest](https://vitest.dev) and need no database: they cover the 
 
 ## Current limitations
 
-- Invite emails are not sent yet: the invite link is printed in the backend log.
-- There is no password reset flow and no automatic token refresh (you are sent back to the login page when the access token expires).
+- Invite emails need an SMTP server (see the environment variables). Without one, the invite link is shown in the app and printed in the backend log.
+- There is no password reset flow.
 - The mobile app is a skeleton.
 - The tests use fake database models; there are no end-to-end tests against a real MongoDB yet.
