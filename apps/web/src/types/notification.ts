@@ -1,7 +1,6 @@
 export interface AppNotification {
   _id: string;
-  type: "task_assigned" | "comment_added";
-  /** Ready-to-show sentence, e.g. "Sara assigned you WEB-12: Fix login" */
+  type: "task_assigned" | "comment_added" | "task_completed" | "project_member_added";  /** Ready-to-show sentence, e.g. "Sara assigned you WEB-12: Fix login" */
   message: string;
   actor: { _id: string; name: string } | null;
   /** null when the task was deleted after the notification was created */

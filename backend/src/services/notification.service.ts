@@ -30,7 +30,9 @@ const notify = async (input: {
   actorId: string;
   organizationId: string;
   type: NotificationType;
-  task: TaskRef;
+  projectId: Types.ObjectId;
+  /** Left out for notifications about a whole project */
+  task?: TaskRef;
   message: string;
 }): Promise<void> => {
   if (input.recipientId === input.actorId) return; // never notify people about their own actions
@@ -41,8 +43,8 @@ const notify = async (input: {
       organization: input.organizationId,
       actor: input.actorId,
       type: input.type,
-      task: input.task._id,
-      project: input.task.project,
+      task: input.task?._id,
+      project: input.projectId,
       message: input.message,
     });
     await notification.populate(POPULATE);
@@ -70,11 +72,55 @@ export const notifyTaskAssigned = async (
     actorId: auth.userId,
     organizationId: auth.organizationId,
     type: "task_assigned",
+    projectId: task.project,
     task,
     message: `${name} assigned you ${task.key}: ${task.title}`,
   });
 };
 
+/** "Sara completed WEB-12: Fix login" goes to the assignee and the reporter (except whoever did it). */
+export const notifyTaskCompleted = async (task: TaskRef, auth: JwtPayload): Promise<void> => {
+  const recipients = new Set(
+    [task.assignee, task.reporter].filter(Boolean).map((id) => id!.toString())
+  );
+  recipients.delete(auth.userId);
+  if (recipients.size === 0) return;
+
+  const name = await actorName(auth.userId);
+  for (const recipientId of recipients) {
+    await notify({
+      recipientId,
+      actorId: auth.userId,
+      organizationId: auth.organizationId,
+      type: "task_completed",
+      projectId: task.project,
+      task,
+      message: `${name} completed ${task.key}: ${task.title}`,
+    });
+  }
+};
+
+/** 'Sara added you to the project "Website"' */
+export const notifyAddedToProject = async (
+  project: { _id: Types.ObjectId; name: string },
+  userIds: string[],
+  auth: JwtPayload
+): Promise<void> => {
+  const recipients = userIds.filter((id) => id !== auth.userId);
+  if (recipients.length === 0) return;
+
+  const name = await actorName(auth.userId);
+  for (const recipientId of recipients) {
+    await notify({
+      recipientId,
+      actorId: auth.userId,
+      organizationId: auth.organizationId,
+      type: "project_member_added",
+      projectId: project._id,
+      message: `${name} added you to the project "${project.name}"`,
+    });
+  }
+};
 /** The assignee and the reporter hear about new comments (except the author). */
 export const notifyCommentAdded = async (task: TaskRef, auth: JwtPayload): Promise<void> => {
   const recipients = new Set(
@@ -90,6 +136,7 @@ export const notifyCommentAdded = async (task: TaskRef, auth: JwtPayload): Promi
       actorId: auth.userId,
       organizationId: auth.organizationId,
       type: "comment_added",
+      projectId: task.project,
       task,
       message: `${name} commented on ${task.key}: ${task.title}`,
     });

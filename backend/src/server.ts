@@ -18,6 +18,9 @@ import { createServer } from "http";
 import { initSocket } from "./sockets/index.js";
 import notificationRoutes from "./routes/notification.routes.js";
 import { attachmentRoutes, taskAttachmentRoutes } from "./routes/attachment.routes.js";
+import { mountRateLimits } from "./middleware/rateLimiter.js";
+
+
 const app = express();
 
 app.use(helmet());
@@ -28,6 +31,7 @@ app.use(
   })
 );
 app.use(morgan("dev"));
+mountRateLimits(app);
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use("/api/dashboard", dashboardRoutes);
@@ -50,6 +54,7 @@ app.use("/api/tasks/:taskId/attachments", taskAttachmentRoutes);
 app.use("/api/attachments", attachmentRoutes);
 app.use("/api/tasks", taskRoutes);
 app.use("/api/projects/:projectId/tasks", projectTaskRoutes);
+
 
 // Must come after all routes: 404 for unknown paths, then the JSON error handler
 app.use(notFoundHandler);

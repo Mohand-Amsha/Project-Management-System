@@ -20,6 +20,8 @@ Roles: **admin**, **pm** (project manager), **member**.
 | --- | --- | --- | --- |
 | POST | `/api/auth/register` | public | Create an organization and its first admin |
 | POST | `/api/auth/login` | public | Sign in, returns tokens and the user |
+| POST | `/api/auth/forgot-password` | public | Send `{ "email": "..." }`. Always answers 200, whether or not the account exists. If it does, a reset link is emailed (valid 1 hour, one email per minute) |
+| POST | `/api/auth/reset-password` | public | Send `{ "token": "...", "password": "..." }` from the emailed link. Works once. Ends older sessions |
 
 | POST | `/api/auth/refresh` | public | Send `{ "refreshToken": "..." }`, get a new access token and refresh token |
 | GET | `/api/auth/me` | any | The signed-in user |

@@ -58,6 +58,8 @@ Built as a full-stack TypeScript monorepo: **Next.js** on the front, **Express +
 - **Dashboard** with stats, a status chart, recent projects and upcoming tasks.
 - **Settings.** Profile (name, password) and organization pages.
 - **Light and dark mode**, responsive layout with a mobile menu.
+- **Password reset.** "Forgot password?" emails a one-time link that expires after an hour. The answer never reveals whether an account exists, and a reset signs out older sessions.
+
 
 ## Tech stack
 
@@ -153,6 +155,5 @@ The tests use [Vitest](https://vitest.dev) and need no database: they cover the 
 ## Current limitations
 
 - Invite emails need an SMTP server (see the environment variables). Without one, the invite link is shown in the app and printed in the backend log.
-- There is no password reset flow.
 - The mobile app is a skeleton.
 - The tests use fake database models; there are no end-to-end tests against a real MongoDB yet.

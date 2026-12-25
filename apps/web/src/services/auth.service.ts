@@ -36,6 +36,7 @@ export const authService = {
       "/api/auth/register",
       payload
     );
+
     return data.data;
   },
 
@@ -59,6 +60,13 @@ export const authService = {
     );
     return data.data;
   },
+  forgotPassword: async (email: string): Promise<void> => {
+    await api.post("/api/auth/forgot-password", { email });
+  },
+
+  resetPassword: async (payload: { token: string; password: string }): Promise<void> => {
+    await api.post("/api/auth/reset-password", payload);
+  },  
 
   me: async (): Promise<User> => {
     const { data } = await api.get<ApiResponse<User>>("/api/auth/me");

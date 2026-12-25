@@ -3,23 +3,24 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { CalendarRange , KanbanSquare, List, Users } from "lucide-react";
-
+import { CalendarDays, CalendarRange, KanbanSquare, List, Users } from "lucide-react";
 import { LoadingSpinner } from "@/components/shared/LoadingSpinner";
 import { CreateTaskDialog } from "@/components/tasks/CreateTaskDialog";
 import { KanbanBoard } from "@/components/tasks/KanbanBoard";
 import { TaskListView } from "@/components/tasks/TaskListView";
 import { TaskTimelineView } from "@/components/tasks/TaskTimelineView";
+import { TaskCalendarView } from "@/components/tasks/TaskCalendarView";
 import { useProject } from "@/hooks/useProject";
 import { useTasks } from "@/hooks/useTasks";
 import { cn } from "@/lib/utils";
 
-type View = "board" | "list" | "timeline";
+type View = "board" | "list" | "timeline" | "calendar";
 
 const VIEWS: { value: View; label: string; icon: typeof List }[] = [
   { value: "board", label: "Board", icon: KanbanSquare },
   { value: "list", label: "List", icon: List },
   { value: "timeline", label: "Timeline", icon: CalendarRange },
+  { value: "calendar", label: "Calendar", icon: CalendarDays },
 ];
 
 export default function ProjectDetailPage() {
@@ -83,6 +84,7 @@ export default function ProjectDetailPage() {
           {view === "board" && <KanbanBoard projectId={project._id} tasks={tasks ?? []} />}
           {view === "list" && <TaskListView projectId={project._id} tasks={tasks ?? []} />}
           {view === "timeline" && <TaskTimelineView projectId={project._id} tasks={tasks ?? []} />}
+          {view === "calendar" && <TaskCalendarView projectId={project._id} tasks={tasks ?? []} />} 
         </>
       )}
     </div>

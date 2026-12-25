@@ -5,8 +5,7 @@ import { io as connect, type Socket } from "socket.io-client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Notification, User } from "../src/models/index.js";
 import { initSocket } from "../src/sockets/index.js";
-import { notifyCommentAdded, notifyTaskAssigned } from "../src/services/notification.service.js";
-import { oid, tokenFor } from "./helpers.js";
+import { notifyAddedToProject, notifyCommentAdded, notifyTaskAssigned, notifyTaskCompleted } from "../src/services/notification.service.js";import { oid, tokenFor } from "./helpers.js";
 
 const org = oid();
 const ann = oid(); // assignee
@@ -119,6 +118,39 @@ describe("notifications", () => {
 
   it("nobody is notified when the author is the only person involved", async () => {
     await notifyCommentAdded({ ...task, assignee: ann, reporter: ann }, auth(ann));
+    expect(saved).toHaveLength(0);
+  });
+
+    it("completing a task notifies the assignee and the reporter, not the person who did it", async () => {
+    await notifyTaskCompleted(task, auth(cat));
+    await wait(100);
+    expect(A.received).toHaveLength(1);
+    expect(B.received).toHaveLength(1);
+    expect(A.received[0].message).toBe("Sara completed WEB-1: Fix login");
+    expect(C.received).toHaveLength(0);
+    expect(saved.every((n) => n.type === "task_completed")).toBe(true);
+  });
+
+  it("completing your own task notifies only the other person", async () => {
+    await notifyTaskCompleted(task, auth(ann));
+    await wait(100);
+    expect(A.received).toHaveLength(0);
+    expect(B.received).toHaveLength(1);
+  });
+
+  it("adding people to a project notifies each of them, with no task attached", async () => {
+    const project = { _id: oid(), name: "Website" };
+    await notifyAddedToProject(project, [ann.toString(), bob.toString()], auth(cat));
+    await wait(100);
+    expect(A.received[0].message).toBe('Sara added you to the project "Website"');
+    expect(B.received).toHaveLength(1);
+    expect(saved[0].type).toBe("project_member_added");
+    expect(saved[0].task).toBeUndefined();
+    expect(saved[0].project).toBe(project._id);
+  });
+
+  it("adding yourself to a project creates no notification", async () => {
+    await notifyAddedToProject({ _id: oid(), name: "Website" }, [cat.toString()], auth(cat));
     expect(saved).toHaveLength(0);
   });
 

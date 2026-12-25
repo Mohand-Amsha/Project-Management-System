@@ -7,7 +7,7 @@ import {
   UpdateProjectInput,
 } from "../validators/project.validator.js";
 import { JwtPayload } from "../utils/jwt.js";
-
+import { notifyAddedToProject } from "./notification.service.js";
 const POPULATE = [
   { path: "owner", select: "name email avatar" },
   { path: "members", select: "name email avatar role" },
@@ -144,6 +144,8 @@ export const addMembers = async (
 
   project.members.push(...newIds.map((id) => new Types.ObjectId(id)));
   await project.save();
+    // Only the people who were really added hear about it, not those who were already members
+  await notifyAddedToProject(project, newIds, auth);
 
   return project.populate(POPULATE);
 };

@@ -51,23 +51,10 @@ const escapeHtml = (value: string): string =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
-const buildInviteMessage = (invite: InviteEmail) => {
-  const org = escapeHtml(invite.organizationName);
-  const inviter = escapeHtml(invite.invitedByName);
-  const url = escapeHtml(invite.inviteUrl);
-
-  const subject = `${invite.invitedByName} invited you to ${invite.organizationName} on ProjectFlow`;
-
-  const text = [
-    `${invite.invitedByName} invited you to join ${invite.organizationName} on ProjectFlow.`,
-    "",
-    "Create your account with this link:",
-    invite.inviteUrl,
-    "",
-    `The link works for ${invite.expiresInDays} days. If you were not expecting this invitation, you can ignore this email.`,
-  ].join("\n");
-
-  const html = `<!doctype html>
+/** The same frame for every email: brand, a heading line, a button, the plain link and a footer note. */
+const layout = (parts: { heading: string; intro: string; buttonLabel: string; url: string; footer: string }) => {
+  const url = escapeHtml(parts.url);
+  return `<!doctype html>
 <html>
   <body style="margin:0;padding:24px;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;color:#18181b;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
@@ -77,14 +64,14 @@ const buildInviteMessage = (invite: InviteEmail) => {
             <tr>
               <td>
                 <p style="margin:0 0 16px;font-size:20px;font-weight:bold;">ProjectFlow</p>
-                <p style="margin:0 0 8px;font-size:16px;"><strong>${inviter}</strong> invited you to join <strong>${org}</strong>.</p>
-                <p style="margin:0 0 24px;font-size:14px;color:#52525b;">Create your account to start working with the team.</p>
+                <p style="margin:0 0 8px;font-size:16px;">${parts.heading}</p>
+                <p style="margin:0 0 24px;font-size:14px;color:#52525b;">${parts.intro}</p>
                 <p style="margin:0 0 24px;">
-                  <a href="${url}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:bold;">Accept invitation</a>
+                  <a href="${url}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:bold;">${parts.buttonLabel}</a>
                 </p>
                 <p style="margin:0 0 4px;font-size:12px;color:#71717a;">Or paste this link into your browser:</p>
                 <p style="margin:0 0 24px;font-size:12px;word-break:break-all;"><a href="${url}" style="color:#4f46e5;">${url}</a></p>
-                <p style="margin:0;font-size:12px;color:#71717a;">The link works for ${invite.expiresInDays} days. If you were not expecting this invitation, you can ignore this email.</p>
+                <p style="margin:0;font-size:12px;color:#71717a;">${parts.footer}</p>
               </td>
             </tr>
           </table>
@@ -93,8 +80,37 @@ const buildInviteMessage = (invite: InviteEmail) => {
     </table>
   </body>
 </html>`;
+};
 
-  return { subject, text, html };
+interface Message {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/**
+ * Hands a message to the mail server.
+ * Returns true when it was accepted, false when email is not set up or sending failed. Never throws.
+ * `unconfiguredLog` is printed instead when there is no SMTP_HOST (handy while developing).
+ */
+const deliver = async (message: Message, unconfiguredLog: string): Promise<boolean> => {
+  if (!isEmailConfigured()) {
+    console.log(unconfiguredLog);
+    return false;
+  }
+
+  try {
+    await getTransporter().sendMail({
+      from: process.env.MAIL_FROM || process.env.SMTP_USER || "ProjectFlow <no-reply@localhost>",
+      ...message,
+    });
+    return true;
+  } catch (err) {
+    // Log the reason only: never the password or a secret link
+    console.error(`Could not send email to ${message.to}:`, err instanceof Error ? err.message : err);
+    return false;
+  }
 };
 
 /**
@@ -103,26 +119,65 @@ const buildInviteMessage = (invite: InviteEmail) => {
  * It never throws: the invitation is already saved, and the admin can always copy the link by hand.
  */
 export const sendInviteEmail = async (invite: InviteEmail): Promise<boolean> => {
-  if (!isEmailConfigured()) {
-    console.log(
-      `📧 [email not configured] ${invite.invitedByName} invited ${invite.to} to ${invite.organizationName}: ${invite.inviteUrl}`
-    );
-    return false;
-  }
+  const org = escapeHtml(invite.organizationName);
+  const inviter = escapeHtml(invite.invitedByName);
+  const footer = `The link works for ${invite.expiresInDays} days. If you were not expecting this invitation, you can ignore this email.`;
 
-  try {
-    const { subject, text, html } = buildInviteMessage(invite);
-    await getTransporter().sendMail({
-      from: process.env.MAIL_FROM || process.env.SMTP_USER || "ProjectFlow <no-reply@localhost>",
+  return deliver(
+    {
       to: invite.to,
-      subject,
-      text,
-      html,
-    });
-    return true;
-  } catch (err) {
-    // Log the reason only: never the password or the invite link
-    console.error(`Could not send invite email to ${invite.to}:`, err instanceof Error ? err.message : err);
-    return false;
-  }
+      subject: `${invite.invitedByName} invited you to ${invite.organizationName} on ProjectFlow`,
+      text: [
+        `${invite.invitedByName} invited you to join ${invite.organizationName} on ProjectFlow.`,
+        "",
+        "Create your account with this link:",
+        invite.inviteUrl,
+        "",
+        footer,
+      ].join("\n"),
+      html: layout({
+        heading: `<strong>${inviter}</strong> invited you to join <strong>${org}</strong>.`,
+        intro: "Create your account to start working with the team.",
+        buttonLabel: "Accept invitation",
+        url: invite.inviteUrl,
+        footer,
+      }),
+    },
+    `📧 [email not configured] ${invite.invitedByName} invited ${invite.to} to ${invite.organizationName}: ${invite.inviteUrl}`
+  );
+};
+
+export interface PasswordResetEmail {
+  to: string;
+  name: string;
+  resetUrl: string;
+  expiresInMinutes: number;
+}
+
+/** Sends the "choose a new password" email. Returns true when the mail server accepted it. Never throws. */
+export const sendPasswordResetEmail = async (reset: PasswordResetEmail): Promise<boolean> => {
+  const footer = `The link works for ${reset.expiresInMinutes} minutes and only once. If you did not ask to reset your password, you can ignore this email: your password stays the same.`;
+
+  return deliver(
+    {
+      to: reset.to,
+      subject: "Reset your ProjectFlow password",
+      text: [
+        `Hi ${reset.name},`,
+        "",
+        "We got a request to reset your ProjectFlow password. Choose a new one with this link:",
+        reset.resetUrl,
+        "",
+        footer,
+      ].join("\n"),
+      html: layout({
+        heading: `Hi <strong>${escapeHtml(reset.name)}</strong>,`,
+        intro: "We got a request to reset your ProjectFlow password. Click the button to choose a new one.",
+        buttonLabel: "Choose a new password",
+        url: reset.resetUrl,
+        footer,
+      }),
+    },
+    `📧 [email not configured] password reset link for ${reset.to}: ${reset.resetUrl}`
+  );
 };

@@ -12,8 +12,7 @@ import {
   ListTasksQuery,
 } from "../validators/task.validator.js";
 import { Comment } from "../models/Comment.js";
-import { notifyTaskAssigned } from "./notification.service.js";
-const POPULATE = [
+import { notifyTaskAssigned, notifyTaskCompleted } from "./notification.service.js";const POPULATE = [
   { path: "assignee", select: "name email avatar" },
   { path: "reporter", select: "name email avatar" },
 ];
@@ -207,9 +206,11 @@ export const updateTask = async (
   if (input.position !== undefined) task.position = input.position;
 
   // Handle status transitions + completedAt timestamp
+  let justCompleted = false;
   if (input.status !== undefined && input.status !== task.status) {
     task.status = input.status;
     if (input.status === "done") {
+      justCompleted = true;
       task.completedAt = new Date();
     } else {
       task.completedAt = undefined;
@@ -217,6 +218,11 @@ export const updateTask = async (
   }
 
   await task.save();
+
+  // Notify about task completion if applicable
+  if (justCompleted) {
+    await notifyTaskCompleted(task, auth);
+  }
 
   // Tell the new assignee, but only when the assignee actually changed
   if (input.assignee && input.assignee !== previousAssignee) {

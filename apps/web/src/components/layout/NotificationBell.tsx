@@ -44,7 +44,11 @@ export function NotificationBell() {
   const openNotification = (n: AppNotification) => {
     if (!n.readAt) markRead.mutate(n._id);
     setOpen(false);
-    if (n.task && n.project) router.push(`/projects/${n.project._id}/tasks/${n.task._id}`);
+    if (n.task && n.project)
+      router.push(`/projects/${n.project._id}/tasks/${n.task._id}`);
+        if (n.task && n.project) router.push(`/projects/${n.project._id}/tasks/${n.task._id}`);
+    else if (n.project) router.push(`/projects/${n.project._id}`); // project-level notifications have no task
+
   };
 
   return (
