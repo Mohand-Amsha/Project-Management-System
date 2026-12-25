@@ -5,6 +5,7 @@ export interface JwtPayload {
   userId: string;
   organizationId: string;
   role: "admin" | "pm" | "member";
+  iat?: number; 
 }
 
 const getSecret = (key: "access" | "refresh"): string => {

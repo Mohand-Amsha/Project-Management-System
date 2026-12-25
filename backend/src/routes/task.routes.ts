@@ -25,6 +25,7 @@ export const taskRoutes = Router();
 
 taskRoutes.use(protect);
 
+taskRoutes.get("/mine", taskController.mine);
 
 taskRoutes
 .route("/:id")

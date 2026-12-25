@@ -16,6 +16,7 @@ export interface IUser extends Document {
   lastLoginAt?: Date;
   createdAt: Date;
   updatedAt: Date;
+  passwordChangedAt?: Date;  
 
   // Instance methods
   comparePassword(candidate: string): Promise<boolean>;
@@ -71,7 +72,11 @@ const userSchema = new Schema<IUser>(
     lastLoginAt: {
       type: Date,
     },
+    passwordChangedAt: {
+      type: Date,
+    },    
   },
+  
   { timestamps: true }
 );
 

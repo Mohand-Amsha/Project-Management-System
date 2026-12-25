@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import * as taskService from "../services/task.service.js";
 import { AppError } from "../utils/AppError.js";
+import type { ListTasksQuery } from "../validators/task.validator.js";
 
 
 type ProjectParams = { projectId: string };
@@ -12,15 +13,12 @@ type CreateBody = {
   status?: "todo" | "in_progress" | "review" | "done";
   priority?: "low" | "medium" | "high" | "urgent";
   labels?: string[];
+  startDate?: string | null ;
   dueDate?: string | null;
+  dependsOn?: string[];
 };
 type UpdateBody = Partial<CreateBody> & { position?: number };
-type ListQuery = {
-  status?: string;
-  priority?: string;
-  assignee?: string;
-  search?: string;
-};
+type ListQuery = ListTasksQuery;
 
 export const create = async (
   req: Request<ProjectParams, {}, CreateBody>,
@@ -104,4 +102,10 @@ export const remove = async (
   } catch (err) {
     next(err);
   }
+};
+
+export const mine = async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) throw new AppError("Not authenticated", 401);
+  const tasks = await taskService.listMyTasks(req.user);
+  res.status(200).json({ success: true, count: tasks.length, data: tasks });
 };

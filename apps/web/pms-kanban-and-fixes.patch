@@ -1,0 +1,1661 @@
+From 28e98e2072a1145b0f085a2b6b9bd9c7b0086a20 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 23 Nov 2026 06:54:44 +0300
+Subject: [PATCH 1/3] fix(backend): mount error handler, fix middleware order,
+ allow fractional task positions
+
+- Mount notFoundHandler and errorHandler so errors return JSON
+- Register helmet/cors/morgan before the routes so requests are logged
+- Read the CORS origin from CLIENT_URL (documented in .env.example)
+- Allow any finite number for task position so cards can be dropped between
+  two others without renumbering the column
+- Type the task list query with the validator type (fixes tsc error)
+- Import Types from mongoose statically in auth.service
+- Rename notificatio.socket.ts to notification.socket.ts
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01EbRvxf3NzvMpay5ig2Cp2M
+---
+ .../src/app/(auth)/{lauout.tsx => layout.tsx} |  0
+ .../{settimgs => settings}/page.tsx           |  0
+ backend/.env.example                          |  3 +-
+ backend/src/controllers/task.controller.ts    |  8 +---
+ backend/src/server.ts                         | 39 ++++++++++++-------
+ backend/src/services/auth.service.ts          |  3 +-
+ ...catio.socket.ts => notification.socket.ts} |  0
+ backend/src/validators/task.validator.ts      |  4 +-
+ 8 files changed, 33 insertions(+), 24 deletions(-)
+ rename apps/web/src/app/(auth)/{lauout.tsx => layout.tsx} (100%)
+ rename apps/web/src/app/(dashboard)/projects/[projectId]/{settimgs => settings}/page.tsx (100%)
+ rename backend/src/sockets/{notificatio.socket.ts => notification.socket.ts} (100%)
+
+diff --git a/apps/web/src/app/(auth)/lauout.tsx b/apps/web/src/app/(auth)/layout.tsx
+similarity index 100%
+rename from apps/web/src/app/(auth)/lauout.tsx
+rename to apps/web/src/app/(auth)/layout.tsx
+diff --git a/apps/web/src/app/(dashboard)/projects/[projectId]/settimgs/page.tsx b/apps/web/src/app/(dashboard)/projects/[projectId]/settings/page.tsx
+similarity index 100%
+rename from apps/web/src/app/(dashboard)/projects/[projectId]/settimgs/page.tsx
+rename to apps/web/src/app/(dashboard)/projects/[projectId]/settings/page.tsx
+diff --git a/backend/.env.example b/backend/.env.example
+index 656bd8f..b6e3b1e 100644
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -4,4 +4,5 @@ MONGO_URI=
+ JWT_SECRET=
+ JWT_EXPIRES_IN=15m
+ JWT_REFRESH_SECRET=
+-JWT_REFRESH_EXPIRES_IN=7d
+\ No newline at end of file
++JWT_REFRESH_EXPIRES_IN=7d
++CLIENT_URL=http://localhost:3000
+diff --git a/backend/src/controllers/task.controller.ts b/backend/src/controllers/task.controller.ts
+index c4a7f48..ddf7e30 100644
+--- a/backend/src/controllers/task.controller.ts
++++ b/backend/src/controllers/task.controller.ts
+@@ -1,6 +1,7 @@
+ import { Request, Response, NextFunction } from "express";
+ import * as taskService from "../services/task.service.js";
+ import { AppError } from "../utils/AppError.js";
++import type { ListTasksQuery } from "../validators/task.validator.js";
+ 
+ 
+ type ProjectParams = { projectId: string };
+@@ -15,12 +16,7 @@ type CreateBody = {
+   dueDate?: string | null;
+ };
+ type UpdateBody = Partial<CreateBody> & { position?: number };
+-type ListQuery = {
+-  status?: string;
+-  priority?: string;
+-  assignee?: string;
+-  search?: string;
+-};
++type ListQuery = ListTasksQuery;
+ 
+ export const create = async (
+   req: Request<ProjectParams, {}, CreateBody>,
+diff --git a/backend/src/server.ts b/backend/src/server.ts
+index ff82103..de227e3 100644
+--- a/backend/src/server.ts
++++ b/backend/src/server.ts
+@@ -9,20 +9,20 @@ import { User, Organization } from "./models/index.js";
+ import authRoutes from "./routes/auth.routes.js";
+ import projectRoutes from "./routes/project.routes.js";
+ import { projectTaskRoutes, taskRoutes } from "./routes/task.routes.js";
++import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
+ 
+ const app = express();
+-app.use(cors({
+-  origin: "http://localhost:3000",
+-  credentials: true,
+-}));
+-app.use(express.json({ limit: "10mb" }));
+-app.use(express.urlencoded({ extended: true }));
++
+ app.use(helmet());
+-app.use("/api/auth", authRoutes);
+-app.use("/api/projects", projectRoutes); 
+-app.use("/api/tasks", taskRoutes);
+-app.use("/api/projects/:projectId/tasks", projectTaskRoutes);
++app.use(
++  cors({
++    origin: process.env.CLIENT_URL || "http://localhost:3000",
++    credentials: true,
++  })
++);
+ app.use(morgan("dev"));
++app.use(express.json({ limit: "10mb" }));
++app.use(express.urlencoded({ extended: true }));
+ 
+ app.get("/api/health", (_req, res) => {
+   res.status(200).json({
+@@ -31,19 +31,28 @@ app.get("/api/health", (_req, res) => {
+   });
+ });
+ 
++app.use("/api/auth", authRoutes);
++app.use("/api/projects", projectRoutes);
++app.use("/api/tasks", taskRoutes);
++app.use("/api/projects/:projectId/tasks", projectTaskRoutes);
++
++// Must come after all routes: 404 for unknown paths, then the JSON error handler
++app.use(notFoundHandler);
++app.use(errorHandler);
++
+ const PORT = process.env.PORT || 5050;
+ 
+ const startServer = async (): Promise<void> => {
+   await connectDB();
+-  
++
+   console.log("📦 Models registered:", {
+-  User: User.modelName,
+-  Organization: Organization.modelName,
+-});
++    User: User.modelName,
++    Organization: Organization.modelName,
++  });
+ 
+   app.listen(PORT, () => {
+     console.log(`Server running on port ${PORT}`);
+   });
+ };
+ 
+-startServer();
+\ No newline at end of file
++startServer();
+diff --git a/backend/src/services/auth.service.ts b/backend/src/services/auth.service.ts
+index 781e256..b1eedd0 100644
+--- a/backend/src/services/auth.service.ts
++++ b/backend/src/services/auth.service.ts
+@@ -1,3 +1,4 @@
++import { Types } from "mongoose";
+ import { User, IUser } from "../models/User.js";
+ import { Organization } from "../models/Organization.js";
+ import { AppError } from "../utils/AppError.js";
+@@ -47,7 +48,7 @@ export const registerUser = async (input: RegisterInput): Promise<AuthResult> =>
+   const org = await Organization.create({
+     name: input.organizationName,
+     slug: uniqueSlug(baseSlug),
+-    owner: new (await import("mongoose")).Types.ObjectId(), // placeholder
++    owner: new Types.ObjectId(), // placeholder, replaced with the real user id below
+   });
+ 
+   // 2. Create user as admin of that org
+diff --git a/backend/src/sockets/notificatio.socket.ts b/backend/src/sockets/notification.socket.ts
+similarity index 100%
+rename from backend/src/sockets/notificatio.socket.ts
+rename to backend/src/sockets/notification.socket.ts
+diff --git a/backend/src/validators/task.validator.ts b/backend/src/validators/task.validator.ts
+index 2c70acc..ce60551 100644
+--- a/backend/src/validators/task.validator.ts
++++ b/backend/src/validators/task.validator.ts
+@@ -17,7 +17,9 @@ export const createTaskSchema = z.object({
+ 
+ export const updateTaskSchema = z.object({
+   body: createTaskSchema.shape.body.partial().extend({
+-    position: z.number().int().min(0).optional(),
++    // Fractional values are allowed so a card can be dropped between two others
++    // without renumbering the whole column (new tasks also get negative positions).
++    position: z.number().finite().optional(),
+   }),
+   params: z.object({ id: objectId }),
+ });
+-- 
+2.43.0
+
+
+From c20656984b0c2e5293d39785b9099e49c004ccaf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 23 Nov 2026 06:54:44 +0300
+Subject: [PATCH 2/3] feat(web): Kanban board components and task detail page
+
+- Move the inline board into KanbanBoard/KanbanColumn with reordering inside
+  a column (fractional positions) and optimistic updates
+- Add useProject/useTasks/useTask hooks and task service get/update/remove
+- Add task detail page: edit title, description, status, priority, assignee,
+  due date; delete with confirmation
+- TaskCard shows key, labels, assignee initials and overdue dates
+- /projects/:id/board redirects to the project page
+- Fix DialogTrigger usage (render prop instead of asChild) in the create
+  task and create project dialogs
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01EbRvxf3NzvMpay5ig2Cp2M
+---
+ .../projects/[projectId]/board/page.tsx       |  11 +
+ .../(dashboard)/projects/[projectId]/page.tsx | 144 ++---------
+ .../[projectId]/tasks/[taskId]/page.tsx       |  25 ++
+ .../projects/CreateProjectDialog.tsx          |   6 +-
+ .../src/components/shared/ConfirmDialog.tsx   |  51 ++++
+ .../src/components/shared/LoadingSpinner.tsx  |  10 +
+ .../src/components/tasks/CreateTaskDialog.tsx |   6 +-
+ apps/web/src/components/tasks/KanbanBoard.tsx | 206 ++++++++++++++++
+ .../web/src/components/tasks/KanbanColumn.tsx |  74 ++++++
+ apps/web/src/components/tasks/TaskCard.tsx    |  71 ++++--
+ .../src/components/tasks/TaskDetailPanel.tsx  | 223 ++++++++++++++++++
+ apps/web/src/hooks/useProject.ts              |  12 +
+ apps/web/src/hooks/useTask.ts                 |  42 ++++
+ apps/web/src/hooks/useTasks.ts                |  38 +++
+ apps/web/src/lib/constants.ts                 |  22 ++
+ apps/web/src/lib/format.ts                    |  19 ++
+ apps/web/src/services/task.service.ts         |  25 +-
+ apps/web/src/types/task.ts                    |  42 +++-
+ 18 files changed, 857 insertions(+), 170 deletions(-)
+
+diff --git a/apps/web/src/app/(dashboard)/projects/[projectId]/board/page.tsx b/apps/web/src/app/(dashboard)/projects/[projectId]/board/page.tsx
+index e69de29..930799c 100644
+--- a/apps/web/src/app/(dashboard)/projects/[projectId]/board/page.tsx
++++ b/apps/web/src/app/(dashboard)/projects/[projectId]/board/page.tsx
+@@ -0,0 +1,11 @@
++import { redirect } from "next/navigation";
++
++// The board lives on the project page itself; keep /board working as an alias.
++export default async function BoardPage({
++  params,
++}: {
++  params: Promise<{ projectId: string }>;
++}) {
++  const { projectId } = await params;
++  redirect(`/projects/${projectId}`);
++}
+diff --git a/apps/web/src/app/(dashboard)/projects/[projectId]/page.tsx b/apps/web/src/app/(dashboard)/projects/[projectId]/page.tsx
+index 54a0229..0a5050f 100644
+--- a/apps/web/src/app/(dashboard)/projects/[projectId]/page.tsx
++++ b/apps/web/src/app/(dashboard)/projects/[projectId]/page.tsx
+@@ -1,108 +1,20 @@
+ "use client";
+ 
+-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+ import { useParams } from "next/navigation";
+-import { Loader2, LayoutDashboard, ListTodo } from "lucide-react";
+-import { DndContext, DragEndEvent, useSensor, useSensors, PointerSensor, useDroppable } from "@dnd-kit/core";
+-import { useDraggable } from "@dnd-kit/core";
+ 
+-import { projectService } from "@/services/project.service";
+-import { taskService } from "@/services/task.service";
+-import { TaskCard } from "@/components/tasks/TaskCard";
+-import { TaskStatus, Task } from "@/types/task";
++import { LoadingSpinner } from "@/components/shared/LoadingSpinner";
+ import { CreateTaskDialog } from "@/components/tasks/CreateTaskDialog";
+-
+-// --- Draggable Task Wrapper ---
+-function DraggableTask({ task }: { task: Task }) {
+-  const { attributes, listeners, setNodeRef, transform } = useDraggable({
+-    id: task._id,
+-  });
+-
+-  const style = transform
+-    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
+-    : undefined;
+-
+-  return (
+-    <div ref={setNodeRef} style={style} {...listeners} {...attributes}>
+-      <TaskCard task={task} />
+-    </div>
+-  );
+-}
+-
+-// --- Droppable Column Wrapper ---
+-function DroppableColumn({ id, children, label, count }: { id: string, children: React.ReactNode, label: string, count: number }) {
+-  const { isOver, setNodeRef } = useDroppable({ id });
+-
+-  return (
+-    <div 
+-      ref={setNodeRef} 
+-      className={`bg-muted/40 rounded-xl p-3 flex flex-col gap-3 min-h-[500px] transition-colors ${
+-        isOver ? "bg-muted/80 ring-2 ring-primary/50" : ""
+-      }`}
+-    >
+-      <div className="flex items-center justify-between px-1 mb-2">
+-        <h3 className="font-semibold text-sm">{label}</h3>
+-        <span className="text-xs font-medium bg-muted-foreground/20 text-muted-foreground px-2 py-0.5 rounded-full">
+-          {count}
+-        </span>
+-      </div>
+-      {children}
+-    </div>
+-  );
+-}
++import { KanbanBoard } from "@/components/tasks/KanbanBoard";
++import { useProject } from "@/hooks/useProject";
++import { useTasks } from "@/hooks/useTasks";
+ 
+ export default function ProjectDetailPage() {
+-  const params = useParams();
+-  const projectId = params.projectId as string;
+-  const queryClient = useQueryClient();
+-
+-  const sensors = useSensors(
+-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+-  );
+-
+-  const { data: project, isLoading: projectLoading } = useQuery({
+-    queryKey: ["project", projectId],
+-    queryFn: () => projectService.getById(projectId),
+-    enabled: !!projectId,
+-  });
+-
+-  const { data: tasks, isLoading: tasksLoading } = useQuery({
+-    queryKey: ["tasks", projectId],
+-    queryFn: () => taskService.list(projectId),
+-    enabled: !!projectId,
+-  });
+-
+-  const updateStatusMutation = useMutation({
+-    mutationFn: ({ taskId, status }: { taskId: string; status: string }) =>
+-      taskService.updateStatus(taskId, status),
+-    onSuccess: () => {
+-      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+-    },
+-  });
+-
+-  const handleDragEnd = (event: DragEndEvent) => {
+-    const { active, over } = event;
+-    if (!over) return;
++  const { projectId } = useParams<{ projectId: string }>();
+ 
+-    const taskId = active.id as string;
+-    const newStatus = over.id as string;
+-    const task = tasks?.find((t) => t._id === taskId);
++  const { data: project, isLoading: projectLoading } = useProject(projectId);
++  const { data: tasks, isLoading: tasksLoading, isError: tasksError } = useTasks(projectId);
+ 
+-    if (task && task.status !== newStatus) {
+-      updateStatusMutation.mutate({ taskId, status: newStatus });
+-    }
+-  };
+-
+-  const columns: { label: string; status: TaskStatus }[] = [
+-    { label: "To Do", status: "todo" },
+-    { label: "In Progress", status: "in_progress" },
+-    { label: "Review", status: "review" },
+-    { label: "Done", status: "done" },
+-  ];
+-
+-  if (projectLoading) {
+-    return <div className="flex justify-center py-12"><Loader2 className="h-8 w-8 animate-spin" /></div>;
+-  }
++  if (projectLoading) return <LoadingSpinner />;
+   if (!project) return <div className="text-red-500">Failed to load project.</div>;
+ 
+   return (
+@@ -112,46 +24,22 @@ export default function ProjectDetailPage() {
+           <div className="flex items-center gap-3">
+             <div className="h-4 w-4 rounded-full" style={{ backgroundColor: project.color }} />
+             <h1 className="text-3xl font-bold">{project.name}</h1>
+-            <span className="text-sm font-mono text-muted-foreground bg-muted px-2 py-1 rounded">{project.key}</span>
++            <span className="text-sm font-mono text-muted-foreground bg-muted px-2 py-1 rounded">
++              {project.key}
++            </span>
+           </div>
+           <p className="text-muted-foreground mt-1">{project.description}</p>
+         </div>
+         <CreateTaskDialog projectId={project._id} />
+       </div>
+ 
+-      <div className="border-b flex gap-6">
+-        <button className="pb-3 border-b-2 border-primary text-primary font-medium flex items-center gap-2">
+-          <LayoutDashboard className="h-4 w-4" /> Board
+-        </button>
+-        <button className="pb-3 border-b-2 border-transparent text-muted-foreground hover:text-foreground flex items-center gap-2">
+-          <ListTodo className="h-4 w-4" /> List
+-        </button>
+-      </div>
+-
+       {tasksLoading ? (
+-        <div className="flex justify-center py-12"><Loader2 className="h-8 w-8 animate-spin" /></div>
++        <LoadingSpinner />
++      ) : tasksError ? (
++        <div className="text-red-500">Failed to load tasks.</div>
+       ) : (
+-        <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-start">
+-            {columns.map((col) => {
+-              const columnTasks = tasks?.filter((t) => t.status === col.status) || [];
+-              
+-              return (
+-                <DroppableColumn key={col.status} id={col.status} label={col.label} count={columnTasks.length}>
+-                  <div className="space-y-3">
+-                    {columnTasks.map((task) => (
+-                      <DraggableTask key={task._id} task={task} />
+-                    ))}
+-                    {columnTasks.length === 0 && (
+-                      <div className="border-2 border-dashed rounded-lg p-4 text-center text-xs text-muted-foreground">No tasks</div>
+-                    )}
+-                  </div>
+-                </DroppableColumn>
+-              );
+-            })}
+-          </div>
+-        </DndContext>
++        <KanbanBoard projectId={project._id} tasks={tasks ?? []} />
+       )}
+     </div>
+   );
+-}
+\ No newline at end of file
++}
+diff --git a/apps/web/src/app/(dashboard)/projects/[projectId]/tasks/[taskId]/page.tsx b/apps/web/src/app/(dashboard)/projects/[projectId]/tasks/[taskId]/page.tsx
+index e69de29..b1bb6ff 100644
+--- a/apps/web/src/app/(dashboard)/projects/[projectId]/tasks/[taskId]/page.tsx
++++ b/apps/web/src/app/(dashboard)/projects/[projectId]/tasks/[taskId]/page.tsx
+@@ -0,0 +1,25 @@
++"use client";
++
++import { useParams } from "next/navigation";
++import { LoadingSpinner } from "@/components/shared/LoadingSpinner";
++import { TaskDetailPanel } from "@/components/tasks/TaskDetailPanel";
++import { useProject } from "@/hooks/useProject";
++import { useTask } from "@/hooks/useTask";
++
++export default function TaskPage() {
++  const { projectId, taskId } = useParams<{ projectId: string; taskId: string }>();
++  const { data: task, isLoading, isError } = useTask(taskId);
++  const { data: project } = useProject(projectId);
++
++  if (isLoading) return <LoadingSpinner />;
++  if (isError || !task) return <p className="text-destructive">Task not found.</p>;
++
++  return (
++    // Remount after each save so the form picks up the fresh server values
++    <TaskDetailPanel
++      key={`${task._id}-${task.updatedAt}`}
++      task={task}
++      members={project?.members ?? []}
++    />
++  );
++}
+diff --git a/apps/web/src/components/projects/CreateProjectDialog.tsx b/apps/web/src/components/projects/CreateProjectDialog.tsx
+index 938a1a0..8d204df 100644
+--- a/apps/web/src/components/projects/CreateProjectDialog.tsx
++++ b/apps/web/src/components/projects/CreateProjectDialog.tsx
+@@ -83,10 +83,8 @@ export function CreateProjectDialog() {
+ 
+   return (
+     <Dialog open={open} onOpenChange={setOpen}>
+-      <DialogTrigger asChild>
+-        <Button>
+-          <Plus className="mr-2 h-4 w-4" /> New Project
+-        </Button>
++      <DialogTrigger render={<Button />}>
++        <Plus className="mr-2 h-4 w-4" /> New Project
+       </DialogTrigger>
+       <DialogContent className="sm:max-w-[500px]">
+         <DialogHeader>
+diff --git a/apps/web/src/components/shared/ConfirmDialog.tsx b/apps/web/src/components/shared/ConfirmDialog.tsx
+index e69de29..7343faf 100644
+--- a/apps/web/src/components/shared/ConfirmDialog.tsx
++++ b/apps/web/src/components/shared/ConfirmDialog.tsx
+@@ -0,0 +1,51 @@
++"use client";
++
++import { Loader2 } from "lucide-react";
++import { Button } from "@/components/ui/button";
++import {
++  Dialog,
++  DialogContent,
++  DialogDescription,
++  DialogHeader,
++  DialogTitle,
++} from "@/components/ui/dialog";
++
++interface ConfirmDialogProps {
++  open: boolean;
++  onOpenChange: (open: boolean) => void;
++  title: string;
++  description: string;
++  confirmLabel?: string;
++  isPending?: boolean;
++  onConfirm: () => void;
++}
++
++export function ConfirmDialog({
++  open,
++  onOpenChange,
++  title,
++  description,
++  confirmLabel = "Confirm",
++  isPending = false,
++  onConfirm,
++}: ConfirmDialogProps) {
++  return (
++    <Dialog open={open} onOpenChange={onOpenChange}>
++      <DialogContent className="sm:max-w-[420px]">
++        <DialogHeader>
++          <DialogTitle>{title}</DialogTitle>
++          <DialogDescription>{description}</DialogDescription>
++        </DialogHeader>
++        <div className="flex justify-end gap-3">
++          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isPending}>
++            Cancel
++          </Button>
++          <Button variant="destructive" onClick={onConfirm} disabled={isPending}>
++            {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
++            {confirmLabel}
++          </Button>
++        </div>
++      </DialogContent>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/shared/LoadingSpinner.tsx b/apps/web/src/components/shared/LoadingSpinner.tsx
+index e69de29..181761d 100644
+--- a/apps/web/src/components/shared/LoadingSpinner.tsx
++++ b/apps/web/src/components/shared/LoadingSpinner.tsx
+@@ -0,0 +1,10 @@
++import { Loader2 } from "lucide-react";
++import { cn } from "@/lib/utils";
++
++export function LoadingSpinner({ className }: { className?: string }) {
++  return (
++    <div className={cn("flex justify-center py-12", className)}>
++      <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/tasks/CreateTaskDialog.tsx b/apps/web/src/components/tasks/CreateTaskDialog.tsx
+index 0c17273..8f11b59 100644
+--- a/apps/web/src/components/tasks/CreateTaskDialog.tsx
++++ b/apps/web/src/components/tasks/CreateTaskDialog.tsx
+@@ -62,10 +62,8 @@ export function CreateTaskDialog({ projectId }: { projectId: string }) {
+ 
+   return (
+     <Dialog open={open} onOpenChange={setOpen}>
+-      <DialogTrigger asChild>
+-        <Button>
+-          <Plus className="mr-2 h-4 w-4" /> New Task
+-        </Button>
++      <DialogTrigger render={<Button />}>
++        <Plus className="mr-2 h-4 w-4" /> New Task
+       </DialogTrigger>
+       <DialogContent className="sm:max-w-[500px]">
+         <DialogHeader>
+diff --git a/apps/web/src/components/tasks/KanbanBoard.tsx b/apps/web/src/components/tasks/KanbanBoard.tsx
+index e69de29..dbf73d6 100644
+--- a/apps/web/src/components/tasks/KanbanBoard.tsx
++++ b/apps/web/src/components/tasks/KanbanBoard.tsx
+@@ -0,0 +1,206 @@
++"use client";
++
++import { useMemo, useState } from "react";
++import { useRouter } from "next/navigation";
++import { useQueryClient } from "@tanstack/react-query";
++import {
++  DndContext,
++  DragOverlay,
++  KeyboardSensor,
++  PointerSensor,
++  closestCorners,
++  useSensor,
++  useSensors,
++  type DragEndEvent,
++  type DragOverEvent,
++  type DragStartEvent,
++  type UniqueIdentifier,
++} from "@dnd-kit/core";
++import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
++
++import { TASK_COLUMNS } from "@/lib/constants";
++import { tasksKey, useMoveTask } from "@/hooks/useTasks";
++import type { Task, TaskStatus } from "@/types/task";
++import { KanbanColumn } from "./KanbanColumn";
++import { TaskCard } from "./TaskCard";
++
++type Columns = Record<TaskStatus, Task[]>;
++
++const COLUMN_IDS: TaskStatus[] = TASK_COLUMNS.map((c) => c.status);
++
++const isColumnId = (id: UniqueIdentifier): id is TaskStatus =>
++  (COLUMN_IDS as string[]).includes(String(id));
++
++function groupTasks(tasks: Task[]): Columns {
++  const columns: Columns = { todo: [], in_progress: [], review: [], done: [] };
++  for (const task of tasks) columns[task.status]?.push(task);
++  for (const status of COLUMN_IDS) {
++    columns[status].sort(
++      (a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt)
++    );
++  }
++  return columns;
++}
++
++/**
++ * Position for a card dropped between two neighbours. Using the midpoint means
++ * only the moved task is saved; the rest of the column is never renumbered.
++ */
++function positionBetween(prev?: number, next?: number): number {
++  if (prev !== undefined && next !== undefined) return (prev + next) / 2;
++  if (prev !== undefined) return prev + 1;
++  if (next !== undefined) return next - 1;
++  return 0;
++}
++
++function findColumn(columns: Columns, id: UniqueIdentifier): TaskStatus | undefined {
++  if (isColumnId(id)) return id;
++  return COLUMN_IDS.find((status) => columns[status].some((t) => t._id === id));
++}
++
++export function KanbanBoard({ projectId, tasks }: { projectId: string; tasks: Task[] }) {
++  const router = useRouter();
++  const queryClient = useQueryClient();
++  const moveTask = useMoveTask(projectId);
++
++  const serverColumns = useMemo(() => groupTasks(tasks), [tasks]);
++
++  // While dragging we work on a local copy so cards move live between columns.
++  // When the drop is saved we update the query cache and discard the copy.
++  const [draft, setDraft] = useState<Columns | null>(null);
++  const [activeId, setActiveId] = useState<string | null>(null);
++  const columns = draft ?? serverColumns;
++
++  const sensors = useSensors(
++    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
++    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
++  );
++
++  const activeTask = activeId ? (tasks.find((t) => t._id === activeId) ?? null) : null;
++
++  const openTask = (task: Task) => {
++    router.push(`/projects/${projectId}/tasks/${task._id}`);
++  };
++
++  const handleDragStart = ({ active }: DragStartEvent) => {
++    setActiveId(String(active.id));
++    setDraft(serverColumns);
++  };
++
++  // Moving across columns: relocate the card in the draft so the target column makes room
++  const handleDragOver = ({ active, over }: DragOverEvent) => {
++    if (!over || !draft) return;
++
++    const from = findColumn(draft, active.id);
++    const to = findColumn(draft, over.id);
++    if (!from || !to || from === to) return;
++
++    const fromItems = draft[from];
++    const toItems = draft[to];
++    const moving = fromItems.find((t) => t._id === active.id);
++    if (!moving) return;
++
++    let insertAt: number;
++    if (isColumnId(over.id)) {
++      insertAt = toItems.length;
++    } else {
++      const overIndex = toItems.findIndex((t) => t._id === over.id);
++      const dragged = active.rect.current.translated;
++      const isBelow = !!dragged && dragged.top > over.rect.top + over.rect.height / 2;
++      insertAt = overIndex + (isBelow ? 1 : 0);
++    }
++
++    setDraft({
++      ...draft,
++      [from]: fromItems.filter((t) => t._id !== active.id),
++      [to]: [...toItems.slice(0, insertAt), { ...moving, status: to }, ...toItems.slice(insertAt)],
++    });
++  };
++
++  const handleDragEnd = ({ active, over }: DragEndEvent) => {
++    const working = draft;
++    setActiveId(null);
++
++    if (!over || !working) {
++      setDraft(null);
++      return;
++    }
++
++    const target = findColumn(working, over.id);
++    if (!target) {
++      setDraft(null);
++      return;
++    }
++
++    // Final order inside the target column
++    const column = working[target];
++    const activeIndex = column.findIndex((t) => t._id === active.id);
++    const overIndex = isColumnId(over.id)
++      ? column.length - 1
++      : column.findIndex((t) => t._id === over.id);
++    const ordered =
++      activeIndex >= 0 && overIndex >= 0 && activeIndex !== overIndex
++        ? arrayMove(column, activeIndex, overIndex)
++        : column;
++
++    const index = ordered.findIndex((t) => t._id === active.id);
++    if (index < 0) {
++      setDraft(null);
++      return;
++    }
++
++    // Dropped back where it started: nothing to save
++    const original = tasks.find((t) => t._id === active.id);
++    const originalIndex = original
++      ? serverColumns[original.status].findIndex((t) => t._id === active.id)
++      : -1;
++    if (original && original.status === target && originalIndex === index) {
++      setDraft(null);
++      return;
++    }
++
++    const taskId = String(active.id);
++    const position = positionBetween(ordered[index - 1]?.position, ordered[index + 1]?.position);
++
++    // Show the result immediately, then save it
++    queryClient.setQueryData<Task[]>(tasksKey(projectId), (old) =>
++      old?.map((t) => (t._id === taskId ? { ...t, status: target, position } : t))
++    );
++    setDraft(null);
++    moveTask.mutate({ taskId, status: target, position });
++  };
++
++  const handleDragCancel = () => {
++    setActiveId(null);
++    setDraft(null);
++  };
++
++  return (
++    <DndContext
++      // A fixed id keeps dnd-kit's generated aria ids identical on server and client
++      id={`kanban-${projectId}`}
++      sensors={sensors}
++      collisionDetection={closestCorners}
++      onDragStart={handleDragStart}
++      onDragOver={handleDragOver}
++      onDragEnd={handleDragEnd}
++      onDragCancel={handleDragCancel}
++    >
++      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-start">
++        {TASK_COLUMNS.map(({ status, label }) => (
++          <KanbanColumn
++            key={status}
++            status={status}
++            label={label}
++            tasks={columns[status]}
++            onOpenTask={openTask}
++          />
++        ))}
++      </div>
++
++      <DragOverlay>
++        {activeTask ? <TaskCard task={activeTask} className="shadow-lg cursor-grabbing" /> : null}
++      </DragOverlay>
++    </DndContext>
++  );
++}
+diff --git a/apps/web/src/components/tasks/KanbanColumn.tsx b/apps/web/src/components/tasks/KanbanColumn.tsx
+index e69de29..ef1f511 100644
+--- a/apps/web/src/components/tasks/KanbanColumn.tsx
++++ b/apps/web/src/components/tasks/KanbanColumn.tsx
+@@ -0,0 +1,74 @@
++"use client";
++
++import { useDroppable } from "@dnd-kit/core";
++import {
++  SortableContext,
++  useSortable,
++  verticalListSortingStrategy,
++} from "@dnd-kit/sortable";
++import { CSS } from "@dnd-kit/utilities";
++import { cn } from "@/lib/utils";
++import type { Task, TaskStatus } from "@/types/task";
++import { TaskCard } from "./TaskCard";
++
++function SortableTaskCard({ task, onOpen }: { task: Task; onOpen: (task: Task) => void }) {
++  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
++    id: task._id,
++  });
++
++  return (
++    <div
++      ref={setNodeRef}
++      style={{ transform: CSS.Transform.toString(transform), transition }}
++      className={cn(isDragging && "opacity-40")}
++      // A click only fires when the pointer moved less than the drag threshold
++      onClick={() => onOpen(task)}
++      {...attributes}
++      {...listeners}
++    >
++      <TaskCard task={task} />
++    </div>
++  );
++}
++
++interface KanbanColumnProps {
++  status: TaskStatus;
++  label: string;
++  tasks: Task[];
++  onOpenTask: (task: Task) => void;
++}
++
++export function KanbanColumn({ status, label, tasks, onOpenTask }: KanbanColumnProps) {
++  // The column itself is a drop target so cards can be dropped into an empty column
++  const { isOver, setNodeRef } = useDroppable({ id: status });
++
++  return (
++    <div
++      ref={setNodeRef}
++      className={cn(
++        "bg-muted/40 rounded-xl p-3 flex flex-col gap-3 min-h-[500px] transition-colors",
++        isOver && "bg-muted/80 ring-2 ring-primary/50"
++      )}
++    >
++      <div className="flex items-center justify-between px-1 mb-2">
++        <h3 className="font-semibold text-sm">{label}</h3>
++        <span className="text-xs font-medium bg-muted-foreground/20 text-muted-foreground px-2 py-0.5 rounded-full">
++          {tasks.length}
++        </span>
++      </div>
++
++      <SortableContext items={tasks.map((t) => t._id)} strategy={verticalListSortingStrategy}>
++        <div className="space-y-3 flex-1">
++          {tasks.map((task) => (
++            <SortableTaskCard key={task._id} task={task} onOpen={onOpenTask} />
++          ))}
++          {tasks.length === 0 && (
++            <div className="border-2 border-dashed rounded-lg p-4 text-center text-xs text-muted-foreground">
++              No tasks
++            </div>
++          )}
++        </div>
++      </SortableContext>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/tasks/TaskCard.tsx b/apps/web/src/components/tasks/TaskCard.tsx
+index c8312ef..efa28c6 100644
+--- a/apps/web/src/components/tasks/TaskCard.tsx
++++ b/apps/web/src/components/tasks/TaskCard.tsx
+@@ -1,51 +1,74 @@
+ "use client";
+ 
+-import { Task } from "@/types/task";
++import { Clock, User } from "lucide-react";
+ import { Card, CardContent } from "@/components/ui/card";
+ import { Badge } from "@/components/ui/badge";
+-import { Clock, User } from "lucide-react";
++import { PRIORITY_STYLES } from "@/lib/constants";
++import { formatDate, getInitials, isOverdue } from "@/lib/format";
++import { cn } from "@/lib/utils";
++import type { Task } from "@/types/task";
+ 
+-export function TaskCard({ task }: { task: Task }) {
+-  // Helper to color-code priorities
+-  const priorityColors = {
+-    low: "bg-blue-100 text-blue-700",
+-    medium: "bg-yellow-100 text-yellow-700",
+-    high: "bg-orange-100 text-orange-700",
+-    urgent: "bg-red-100 text-red-700",
+-  };
++export function TaskCard({ task, className }: { task: Task; className?: string }) {
++  const overdue = isOverdue(task.dueDate, task.status);
+ 
+   return (
+-    <Card className="cursor-grab hover:border-primary/50 transition-colors shadow-sm">
++    <Card className={cn("cursor-grab hover:border-primary/50 transition-colors shadow-sm", className)}>
+       <CardContent className="p-3 space-y-3">
+-        <div className="flex items-start justify-between gap-2">
++        <div className="space-y-1">
++          <span className="text-[10px] font-mono text-muted-foreground">{task.key}</span>
+           <p className="text-sm font-medium leading-tight">{task.title}</p>
+         </div>
+-        
++
+         {task.description && (
+-          <p className="text-xs text-muted-foreground line-clamp-2">
+-            {task.description}
+-          </p>
++          <p className="text-xs text-muted-foreground line-clamp-2">{task.description}</p>
++        )}
++
++        {task.labels && task.labels.length > 0 && (
++          <div className="flex flex-wrap gap-1">
++            {task.labels.map((label) => (
++              <span
++                key={label}
++                className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
++              >
++                {label}
++              </span>
++            ))}
++          </div>
+         )}
+ 
+         <div className="flex items-center justify-between pt-2">
+-          <Badge variant="secondary" className={`text-[10px] px-1.5 py-0 ${priorityColors[task.priority]}`}>
++          <Badge
++            variant="secondary"
++            className={cn("text-[10px] px-1.5 py-0", PRIORITY_STYLES[task.priority])}
++          >
+             {task.priority.toUpperCase()}
+           </Badge>
+ 
+           <div className="flex items-center gap-2 text-muted-foreground">
+             {task.dueDate && (
+-              <div className="flex items-center gap-1 text-[10px]">
++              <div className={cn("flex items-center gap-1 text-[10px]", overdue && "text-red-600")}>
+                 <Clock className="h-3 w-3" />
+-                <span>{new Date(task.dueDate).toLocaleDateString()}</span>
++                <span>{formatDate(task.dueDate)}</span>
++              </div>
++            )}
++            {task.assignee ? (
++              <div
++                title={task.assignee.name}
++                className="h-5 w-5 rounded-full bg-primary/10 flex items-center justify-center text-[9px] font-semibold text-primary"
++              >
++                {getInitials(task.assignee.name)}
++              </div>
++            ) : (
++              <div
++                title="Unassigned"
++                className="h-5 w-5 rounded-full border border-dashed flex items-center justify-center"
++              >
++                <User className="h-3 w-3" />
+               </div>
+             )}
+-            {/* Mock Avatar for now */}
+-            <div className="h-5 w-5 rounded-full bg-primary/10 flex items-center justify-center border border-background">
+-              <User className="h-3 w-3 text-primary" />
+-            </div>
+           </div>
+         </div>
+       </CardContent>
+     </Card>
+   );
+-}
+\ No newline at end of file
++}
+diff --git a/apps/web/src/components/tasks/TaskDetailPanel.tsx b/apps/web/src/components/tasks/TaskDetailPanel.tsx
+index e69de29..966f2c3 100644
+--- a/apps/web/src/components/tasks/TaskDetailPanel.tsx
++++ b/apps/web/src/components/tasks/TaskDetailPanel.tsx
+@@ -0,0 +1,223 @@
++"use client";
++
++import { useState } from "react";
++import Link from "next/link";
++import { useRouter } from "next/navigation";
++import { ArrowLeft, Loader2, Trash2 } from "lucide-react";
++import { toast } from "sonner";
++
++import { Button } from "@/components/ui/button";
++import { Card, CardContent } from "@/components/ui/card";
++import { Input } from "@/components/ui/input";
++import { Label } from "@/components/ui/label";
++import { Textarea } from "@/components/ui/textarea";
++import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
++import { useDeleteTask, useUpdateTask } from "@/hooks/useTask";
++import { TASK_COLUMNS, TASK_PRIORITIES } from "@/lib/constants";
++import { formatDate } from "@/lib/format";
++import type { Task, TaskPriority, TaskStatus } from "@/types/task";
++
++export interface AssigneeOption {
++  _id: string;
++  name: string;
++}
++
++const selectClass =
++  "h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/30";
++
++// <input type="date"> works with "YYYY-MM-DD"; the API expects a full ISO datetime
++const toDateInput = (iso?: string | null) => (iso ? iso.slice(0, 10) : "");
++const fromDateInput = (value: string) =>
++  value ? new Date(`${value}T00:00:00.000Z`).toISOString() : null;
++
++/**
++ * Edit form for one task. The form state is initialised from `task`, so the
++ * parent should remount it (via `key`) whenever fresh task data arrives.
++ */
++export function TaskDetailPanel({
++  task,
++  members,
++}: {
++  task: Task;
++  members: AssigneeOption[];
++}) {
++  const router = useRouter();
++  const update = useUpdateTask(task._id);
++  const remove = useDeleteTask(task.project);
++
++  const [title, setTitle] = useState(task.title);
++  const [description, setDescription] = useState(task.description ?? "");
++  const [status, setStatus] = useState<TaskStatus>(task.status);
++  const [priority, setPriority] = useState<TaskPriority>(task.priority);
++  const [assignee, setAssignee] = useState(task.assignee?._id ?? "");
++  const [dueDate, setDueDate] = useState(toDateInput(task.dueDate));
++  const [confirmOpen, setConfirmOpen] = useState(false);
++
++  // Keep the current assignee selectable even if they are no longer a project member
++  const assigneeOptions =
++    task.assignee && !members.some((m) => m._id === task.assignee?._id)
++      ? [...members, { _id: task.assignee._id, name: task.assignee.name }]
++      : members;
++
++  const isDirty =
++    title !== task.title ||
++    description !== (task.description ?? "") ||
++    status !== task.status ||
++    priority !== task.priority ||
++    assignee !== (task.assignee?._id ?? "") ||
++    dueDate !== toDateInput(task.dueDate);
++  const titleValid = title.trim().length >= 2;
++
++  const handleSave = () => {
++    update.mutate(
++      {
++        title: title.trim(),
++        description,
++        status,
++        priority,
++        assignee: assignee || null,
++        dueDate: fromDateInput(dueDate),
++      },
++      { onSuccess: () => toast.success("Task updated") }
++    );
++  };
++
++  const handleDelete = () => {
++    remove.mutate(task._id, {
++      onSuccess: () => {
++        toast.success("Task deleted");
++        router.push(`/projects/${task.project}`);
++      },
++    });
++  };
++
++  return (
++    <div className="max-w-5xl mx-auto space-y-6">
++      <Link
++        href={`/projects/${task.project}`}
++        className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
++      >
++        <ArrowLeft className="h-4 w-4" /> Back to board
++      </Link>
++
++      <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
++        <div className="space-y-5">
++          <div className="space-y-2">
++            <span className="text-xs font-mono text-muted-foreground">{task.key}</span>
++            <Input
++              value={title}
++              onChange={(e) => setTitle(e.target.value)}
++              aria-label="Task title"
++              className="h-11 text-lg font-semibold"
++              maxLength={200}
++            />
++            {!titleValid && (
++              <p className="text-xs text-destructive">Title must be at least 2 characters.</p>
++            )}
++          </div>
++
++          <div className="space-y-2">
++            <Label htmlFor="task-description">Description</Label>
++            <Textarea
++              id="task-description"
++              value={description}
++              onChange={(e) => setDescription(e.target.value)}
++              placeholder="Add more details..."
++              rows={10}
++              maxLength={5000}
++            />
++          </div>
++        </div>
++
++        <Card className="h-fit">
++          <CardContent className="space-y-4 p-4">
++            <div className="space-y-1.5">
++              <Label htmlFor="task-status">Status</Label>
++              <select
++                id="task-status"
++                className={selectClass}
++                value={status}
++                onChange={(e) => setStatus(e.target.value as TaskStatus)}
++              >
++                {TASK_COLUMNS.map((c) => (
++                  <option key={c.status} value={c.status}>
++                    {c.label}
++                  </option>
++                ))}
++              </select>
++            </div>
++
++            <div className="space-y-1.5">
++              <Label htmlFor="task-priority">Priority</Label>
++              <select
++                id="task-priority"
++                className={selectClass}
++                value={priority}
++                onChange={(e) => setPriority(e.target.value as TaskPriority)}
++              >
++                {TASK_PRIORITIES.map((p) => (
++                  <option key={p.value} value={p.value}>
++                    {p.label}
++                  </option>
++                ))}
++              </select>
++            </div>
++
++            <div className="space-y-1.5">
++              <Label htmlFor="task-assignee">Assignee</Label>
++              <select
++                id="task-assignee"
++                className={selectClass}
++                value={assignee}
++                onChange={(e) => setAssignee(e.target.value)}
++              >
++                <option value="">Unassigned</option>
++                {assigneeOptions.map((m) => (
++                  <option key={m._id} value={m._id}>
++                    {m.name}
++                  </option>
++                ))}
++              </select>
++            </div>
++
++            <div className="space-y-1.5">
++              <Label htmlFor="task-due">Due date</Label>
++              <Input
++                id="task-due"
++                type="date"
++                value={dueDate}
++                onChange={(e) => setDueDate(e.target.value)}
++              />
++            </div>
++
++            <div className="border-t pt-3 text-xs text-muted-foreground space-y-1">
++              {task.reporter && <p>Reporter: {task.reporter.name}</p>}
++              <p>Created: {formatDate(task.createdAt)}</p>
++              <p>Updated: {formatDate(task.updatedAt)}</p>
++            </div>
++
++            <div className="flex items-center justify-between gap-2 pt-1">
++              <Button variant="destructive" onClick={() => setConfirmOpen(true)}>
++                <Trash2 className="mr-2 h-4 w-4" /> Delete
++              </Button>
++              <Button onClick={handleSave} disabled={!isDirty || !titleValid || update.isPending}>
++                {update.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
++                Save
++              </Button>
++            </div>
++          </CardContent>
++        </Card>
++      </div>
++
++      <ConfirmDialog
++        open={confirmOpen}
++        onOpenChange={setConfirmOpen}
++        title="Delete this task?"
++        description={`"${task.title}" will be permanently deleted. This cannot be undone.`}
++        confirmLabel="Delete"
++        isPending={remove.isPending}
++        onConfirm={handleDelete}
++      />
++    </div>
++  );
++}
+diff --git a/apps/web/src/hooks/useProject.ts b/apps/web/src/hooks/useProject.ts
+index e69de29..4f4616d 100644
+--- a/apps/web/src/hooks/useProject.ts
++++ b/apps/web/src/hooks/useProject.ts
+@@ -0,0 +1,12 @@
++import { useQuery } from "@tanstack/react-query";
++import { projectService } from "@/services/project.service";
++
++export const projectKey = (projectId: string) => ["project", projectId] as const;
++
++export function useProject(projectId: string) {
++  return useQuery({
++    queryKey: projectKey(projectId),
++    queryFn: () => projectService.getById(projectId),
++    enabled: !!projectId,
++  });
++}
+diff --git a/apps/web/src/hooks/useTask.ts b/apps/web/src/hooks/useTask.ts
+index e69de29..155d3a3 100644
+--- a/apps/web/src/hooks/useTask.ts
++++ b/apps/web/src/hooks/useTask.ts
+@@ -0,0 +1,42 @@
++import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
++import { toast } from "sonner";
++import { getApiErrorMessage } from "@/lib/api";
++import { taskService } from "@/services/task.service";
++import { tasksKey } from "@/hooks/useTasks";
++import type { Task, UpdateTaskPayload } from "@/types/task";
++
++export const taskKey = (taskId: string) => ["task", taskId] as const;
++
++export function useTask(taskId: string) {
++  return useQuery({
++    queryKey: taskKey(taskId),
++    queryFn: () => taskService.get(taskId),
++    enabled: !!taskId,
++  });
++}
++
++export function useUpdateTask(taskId: string) {
++  const queryClient = useQueryClient();
++
++  return useMutation({
++    mutationFn: (payload: UpdateTaskPayload) => taskService.update(taskId, payload),
++    onSuccess: (task: Task) => {
++      queryClient.setQueryData(taskKey(taskId), task);
++      queryClient.invalidateQueries({ queryKey: tasksKey(task.project) });
++    },
++    onError: (err) => toast.error(getApiErrorMessage(err)),
++  });
++}
++
++export function useDeleteTask(projectId: string) {
++  const queryClient = useQueryClient();
++
++  return useMutation({
++    mutationFn: (taskId: string) => taskService.remove(taskId),
++    onSuccess: (_data, taskId) => {
++      queryClient.removeQueries({ queryKey: taskKey(taskId) });
++      queryClient.invalidateQueries({ queryKey: tasksKey(projectId) });
++    },
++    onError: (err) => toast.error(getApiErrorMessage(err)),
++  });
++}
+diff --git a/apps/web/src/hooks/useTasks.ts b/apps/web/src/hooks/useTasks.ts
+index e69de29..c2a8d37 100644
+--- a/apps/web/src/hooks/useTasks.ts
++++ b/apps/web/src/hooks/useTasks.ts
+@@ -0,0 +1,38 @@
++import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
++import { toast } from "sonner";
++import { getApiErrorMessage } from "@/lib/api";
++import { taskService } from "@/services/task.service";
++import type { TaskStatus } from "@/types/task";
++
++export const tasksKey = (projectId: string) => ["tasks", projectId] as const;
++
++export function useTasks(projectId: string) {
++  return useQuery({
++    queryKey: tasksKey(projectId),
++    queryFn: () => taskService.list(projectId),
++    enabled: !!projectId,
++  });
++}
++
++/**
++ * Persists a drag-and-drop move (new column and/or new position).
++ * The board updates the cache optimistically before calling this; if the
++ * request fails we show an error and refetch so the board matches the server.
++ */
++export function useMoveTask(projectId: string) {
++  const queryClient = useQueryClient();
++
++  return useMutation({
++    mutationFn: ({
++      taskId,
++      status,
++      position,
++    }: {
++      taskId: string;
++      status: TaskStatus;
++      position: number;
++    }) => taskService.update(taskId, { status, position }),
++    onError: (err) => toast.error(getApiErrorMessage(err)),
++    onSettled: () => queryClient.invalidateQueries({ queryKey: tasksKey(projectId) }),
++  });
++}
+diff --git a/apps/web/src/lib/constants.ts b/apps/web/src/lib/constants.ts
+index e69de29..dfdb178 100644
+--- a/apps/web/src/lib/constants.ts
++++ b/apps/web/src/lib/constants.ts
+@@ -0,0 +1,22 @@
++import type { TaskPriority, TaskStatus } from "@/types/task";
++
++export const TASK_COLUMNS: { status: TaskStatus; label: string }[] = [
++  { status: "todo", label: "To Do" },
++  { status: "in_progress", label: "In Progress" },
++  { status: "review", label: "Review" },
++  { status: "done", label: "Done" },
++];
++
++export const TASK_PRIORITIES: { value: TaskPriority; label: string }[] = [
++  { value: "low", label: "Low" },
++  { value: "medium", label: "Medium" },
++  { value: "high", label: "High" },
++  { value: "urgent", label: "Urgent" },
++];
++
++export const PRIORITY_STYLES: Record<TaskPriority, string> = {
++  low: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
++  medium: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300",
++  high: "bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300",
++  urgent: "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
++};
+diff --git a/apps/web/src/lib/format.ts b/apps/web/src/lib/format.ts
+index e69de29..e6b5033 100644
+--- a/apps/web/src/lib/format.ts
++++ b/apps/web/src/lib/format.ts
+@@ -0,0 +1,19 @@
++import type { TaskStatus } from "@/types/task";
++
++export function getInitials(name: string): string {
++  const parts = name.trim().split(/\s+/).filter(Boolean);
++  if (parts.length === 0) return "?";
++  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
++  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
++}
++
++export function formatDate(iso?: string | null): string {
++  if (!iso) return "";
++  return new Date(iso).toLocaleDateString();
++}
++
++/** A task is overdue when its due date has passed and it is not done yet. */
++export function isOverdue(dueDate: string | null | undefined, status: TaskStatus): boolean {
++  if (!dueDate || status === "done") return false;
++  return new Date(dueDate).getTime() < Date.now();
++}
+diff --git a/apps/web/src/services/task.service.ts b/apps/web/src/services/task.service.ts
+index c4adff5..dcd8473 100644
+--- a/apps/web/src/services/task.service.ts
++++ b/apps/web/src/services/task.service.ts
+@@ -1,19 +1,30 @@
+ import { api, ApiResponse } from "@/lib/api";
+-import { Task } from "@/types/task";
++import type { CreateTaskPayload, Task, UpdateTaskPayload } from "@/types/task";
+ 
+ export const taskService = {
+-  create: async (projectId: string, payload: { title: string; description?: string; priority?: string }): Promise<Task> => {
+-    // Note: Backend route is /api/projects/:projectId/tasks
++  // Backend route: POST /api/projects/:projectId/tasks
++  create: async (projectId: string, payload: CreateTaskPayload): Promise<Task> => {
+     const { data } = await api.post<ApiResponse<Task>>(`/api/projects/${projectId}/tasks`, payload);
+     return data.data;
+   },
++
+   list: async (projectId: string): Promise<Task[]> => {
+     const { data } = await api.get<ApiResponse<Task[]>>(`/api/projects/${projectId}/tasks`);
+     return data.data;
+   },
+-   updateStatus: async (taskId: string, status: string): Promise<Task> => {
+-    // Assuming your backend route is PATCH /api/tasks/:taskId
+-    const { data } = await api.patch<ApiResponse<Task>>(`/api/tasks/${taskId}`, { status });
++
++  get: async (taskId: string): Promise<Task> => {
++    const { data } = await api.get<ApiResponse<Task>>(`/api/tasks/${taskId}`);
+     return data.data;
+   },
+-};
+\ No newline at end of file
++
++  // Backend route: PATCH /api/tasks/:id (any subset of fields, including status and position)
++  update: async (taskId: string, payload: UpdateTaskPayload): Promise<Task> => {
++    const { data } = await api.patch<ApiResponse<Task>>(`/api/tasks/${taskId}`, payload);
++    return data.data;
++  },
++
++  remove: async (taskId: string): Promise<void> => {
++    await api.delete(`/api/tasks/${taskId}`);
++  },
++};
+diff --git a/apps/web/src/types/task.ts b/apps/web/src/types/task.ts
+index 6c85722..8742d29 100644
+--- a/apps/web/src/types/task.ts
++++ b/apps/web/src/types/task.ts
+@@ -1,14 +1,50 @@
+ export type TaskStatus = "todo" | "in_progress" | "review" | "done";
+ export type TaskPriority = "low" | "medium" | "high" | "urgent";
+ 
++export interface TaskUser {
++  _id: string;
++  name: string;
++  email: string;
++  avatar?: string;
++}
++
+ export interface Task {
+   _id: string;
++  /** Human-readable ID such as "WEB-42" */
++  key: string;
+   title: string;
+   description?: string;
+   status: TaskStatus;
+   priority: TaskPriority;
++  /** Project id (not populated by the API) */
+   project: string;
+-  assignee?: { _id: string; name: string; email: string };
+-  dueDate?: string;
++  reporter?: TaskUser;
++  assignee?: TaskUser | null;
++  labels?: string[];
++  /** Ordering inside a status column; may be fractional or negative */
++  position: number;
++  dueDate?: string | null;
++  completedAt?: string | null;
+   createdAt: string;
+-}
+\ No newline at end of file
++  updatedAt: string;
++}
++
++export interface CreateTaskPayload {
++  title: string;
++  description?: string;
++  priority?: TaskPriority;
++  status?: TaskStatus;
++}
++
++export interface UpdateTaskPayload {
++  title?: string;
++  description?: string;
++  status?: TaskStatus;
++  priority?: TaskPriority;
++  /** Member id, or null to unassign */
++  assignee?: string | null;
++  /** ISO datetime, or null to clear */
++  dueDate?: string | null;
++  labels?: string[];
++  position?: number;
++}
+-- 
+2.43.0
+
+
+From a302f6fdc7c573c40043077b8972861982eeb6be Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 23 Nov 2026 06:54:44 +0300
+Subject: [PATCH 3/3] fix(web): make production build pass; fix misspelled file
+ names
+
+- Empty page/route files made `next build` fail. Give them a ComingSoon
+  placeholder, redirect /projects/new to /projects, and add a health route
+- Rename lauout.tsx to layout.tsx so the auth layout applies
+- Rename settimgs/ to settings/
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01EbRvxf3NzvMpay5ig2Cp2M
+---
+ .../web/src/app/(auth)/accept-invite/page.tsx |  5 ++++
+ .../src/app/(auth)/forgot-password/page.tsx   |  5 ++++
+ .../web/src/app/(dashboard)/my-tasks/page.tsx |  5 ++++
+ .../app/(dashboard)/notifications/page.tsx    |  5 ++++
+ .../projects/[projectId]/members/page.tsx     | 16 ++++++++++
+ .../projects/[projectId]/settings/page.tsx    | 16 ++++++++++
+ .../src/app/(dashboard)/projects/new/page.tsx |  6 ++++
+ .../app/(dashboard)/settings/billing/page.tsx |  5 ++++
+ .../settings/organization/page.tsx            |  5 ++++
+ .../web/src/app/(dashboard)/settings/page.tsx |  5 ++++
+ .../app/(dashboard)/settings/profile/page.tsx |  5 ++++
+ apps/web/src/app/(dashboard)/team/page.tsx    |  5 ++++
+ apps/web/src/app/api/health/route.ts          |  3 ++
+ apps/web/src/components/shared/ComingSoon.tsx | 30 +++++++++++++++++++
+ 14 files changed, 116 insertions(+)
+ create mode 100644 apps/web/src/components/shared/ComingSoon.tsx
+
+diff --git a/apps/web/src/app/(auth)/accept-invite/page.tsx b/apps/web/src/app/(auth)/accept-invite/page.tsx
+index e69de29..4299bd6 100644
+--- a/apps/web/src/app/(auth)/accept-invite/page.tsx
++++ b/apps/web/src/app/(auth)/accept-invite/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function AcceptInvitePage() {
++  return <ComingSoon title="Accept invitation" backHref="/login" backLabel="Back to sign in" />;
++}
+diff --git a/apps/web/src/app/(auth)/forgot-password/page.tsx b/apps/web/src/app/(auth)/forgot-password/page.tsx
+index e69de29..805a4ac 100644
+--- a/apps/web/src/app/(auth)/forgot-password/page.tsx
++++ b/apps/web/src/app/(auth)/forgot-password/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function ForgotPasswordPage() {
++  return <ComingSoon title="Reset password" backHref="/login" backLabel="Back to sign in" />;
++}
+diff --git a/apps/web/src/app/(dashboard)/my-tasks/page.tsx b/apps/web/src/app/(dashboard)/my-tasks/page.tsx
+index e69de29..5938c76 100644
+--- a/apps/web/src/app/(dashboard)/my-tasks/page.tsx
++++ b/apps/web/src/app/(dashboard)/my-tasks/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function MyTasksPage() {
++  return <ComingSoon title="My Tasks" description="Tasks assigned to you will appear here." />;
++}
+diff --git a/apps/web/src/app/(dashboard)/notifications/page.tsx b/apps/web/src/app/(dashboard)/notifications/page.tsx
+index e69de29..672e3de 100644
+--- a/apps/web/src/app/(dashboard)/notifications/page.tsx
++++ b/apps/web/src/app/(dashboard)/notifications/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function NotificationsPage() {
++  return <ComingSoon title="Notifications" />;
++}
+diff --git a/apps/web/src/app/(dashboard)/projects/[projectId]/members/page.tsx b/apps/web/src/app/(dashboard)/projects/[projectId]/members/page.tsx
+index e69de29..32ab33b 100644
+--- a/apps/web/src/app/(dashboard)/projects/[projectId]/members/page.tsx
++++ b/apps/web/src/app/(dashboard)/projects/[projectId]/members/page.tsx
+@@ -0,0 +1,16 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default async function ProjectMembersPage({
++  params,
++}: {
++  params: Promise<{ projectId: string }>;
++}) {
++  const { projectId } = await params;
++  return (
++    <ComingSoon
++      title="Project members"
++      backHref={`/projects/${projectId}`}
++      backLabel="Back to board"
++    />
++  );
++}
+diff --git a/apps/web/src/app/(dashboard)/projects/[projectId]/settings/page.tsx b/apps/web/src/app/(dashboard)/projects/[projectId]/settings/page.tsx
+index e69de29..fb5020c 100644
+--- a/apps/web/src/app/(dashboard)/projects/[projectId]/settings/page.tsx
++++ b/apps/web/src/app/(dashboard)/projects/[projectId]/settings/page.tsx
+@@ -0,0 +1,16 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default async function ProjectSettingsPage({
++  params,
++}: {
++  params: Promise<{ projectId: string }>;
++}) {
++  const { projectId } = await params;
++  return (
++    <ComingSoon
++      title="Project settings"
++      backHref={`/projects/${projectId}`}
++      backLabel="Back to board"
++    />
++  );
++}
+diff --git a/apps/web/src/app/(dashboard)/projects/new/page.tsx b/apps/web/src/app/(dashboard)/projects/new/page.tsx
+index e69de29..fb17735 100644
+--- a/apps/web/src/app/(dashboard)/projects/new/page.tsx
++++ b/apps/web/src/app/(dashboard)/projects/new/page.tsx
+@@ -0,0 +1,6 @@
++import { redirect } from "next/navigation";
++
++// Projects are created from the "New Project" dialog on the projects list.
++export default function NewProjectPage() {
++  redirect("/projects");
++}
+diff --git a/apps/web/src/app/(dashboard)/settings/billing/page.tsx b/apps/web/src/app/(dashboard)/settings/billing/page.tsx
+index e69de29..d532dcd 100644
+--- a/apps/web/src/app/(dashboard)/settings/billing/page.tsx
++++ b/apps/web/src/app/(dashboard)/settings/billing/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function BillingSettingsPage() {
++  return <ComingSoon title="Billing" backHref="/settings" backLabel="Back to settings" />;
++}
+diff --git a/apps/web/src/app/(dashboard)/settings/organization/page.tsx b/apps/web/src/app/(dashboard)/settings/organization/page.tsx
+index e69de29..fef879d 100644
+--- a/apps/web/src/app/(dashboard)/settings/organization/page.tsx
++++ b/apps/web/src/app/(dashboard)/settings/organization/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function OrganizationSettingsPage() {
++  return <ComingSoon title="Organization" backHref="/settings" backLabel="Back to settings" />;
++}
+diff --git a/apps/web/src/app/(dashboard)/settings/page.tsx b/apps/web/src/app/(dashboard)/settings/page.tsx
+index e69de29..c967d26 100644
+--- a/apps/web/src/app/(dashboard)/settings/page.tsx
++++ b/apps/web/src/app/(dashboard)/settings/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function SettingsPage() {
++  return <ComingSoon title="Settings" />;
++}
+diff --git a/apps/web/src/app/(dashboard)/settings/profile/page.tsx b/apps/web/src/app/(dashboard)/settings/profile/page.tsx
+index e69de29..8233f90 100644
+--- a/apps/web/src/app/(dashboard)/settings/profile/page.tsx
++++ b/apps/web/src/app/(dashboard)/settings/profile/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function ProfileSettingsPage() {
++  return <ComingSoon title="Profile" backHref="/settings" backLabel="Back to settings" />;
++}
+diff --git a/apps/web/src/app/(dashboard)/team/page.tsx b/apps/web/src/app/(dashboard)/team/page.tsx
+index e69de29..18ad980 100644
+--- a/apps/web/src/app/(dashboard)/team/page.tsx
++++ b/apps/web/src/app/(dashboard)/team/page.tsx
+@@ -0,0 +1,5 @@
++import { ComingSoon } from "@/components/shared/ComingSoon";
++
++export default function TeamPage() {
++  return <ComingSoon title="Team" description="Manage your organization's members here." />;
++}
+diff --git a/apps/web/src/app/api/health/route.ts b/apps/web/src/app/api/health/route.ts
+index e69de29..41063cf 100644
+--- a/apps/web/src/app/api/health/route.ts
++++ b/apps/web/src/app/api/health/route.ts
+@@ -0,0 +1,3 @@
++export function GET() {
++  return Response.json({ status: "ok" });
++}
+diff --git a/apps/web/src/components/shared/ComingSoon.tsx b/apps/web/src/components/shared/ComingSoon.tsx
+new file mode 100644
+index 0000000..ebf07f8
+--- /dev/null
++++ b/apps/web/src/components/shared/ComingSoon.tsx
+@@ -0,0 +1,30 @@
++import Link from "next/link";
++import { Construction } from "lucide-react";
++
++interface ComingSoonProps {
++  title: string;
++  description?: string;
++  backHref?: string;
++  backLabel?: string;
++}
++
++/** Placeholder for pages that are planned but not built yet. */
++export function ComingSoon({
++  title,
++  description = "This page hasn't been built yet.",
++  backHref,
++  backLabel = "Go back",
++}: ComingSoonProps) {
++  return (
++    <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
++      <Construction className="h-10 w-10 text-muted-foreground" />
++      <h1 className="text-2xl font-semibold">{title}</h1>
++      <p className="text-muted-foreground">{description}</p>
++      {backHref && (
++        <Link href={backHref} className="text-sm text-primary hover:underline">
++          {backLabel}
++        </Link>
++      )}
++    </div>
++  );
++}
+-- 
+2.43.0
+
