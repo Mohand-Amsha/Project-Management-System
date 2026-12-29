@@ -1,4 +1,4 @@
-import { Types } from "mongoose";
+import { Types, type Model } from "mongoose";
 import { Task, ITask } from "../models/Task.js";
 import { Project } from "../models/Project.js";
 import { AppError } from "../utils/AppError.js";
@@ -12,6 +12,7 @@ import {
   ListTasksQuery,
 } from "../validators/task.validator.js";
 import { Comment } from "../models/Comment.js";
+import { Attachment } from "../models/Attachment.js";
 import { notifyTaskAssigned, notifyTaskCompleted } from "./notification.service.js";const POPULATE = [
   { path: "assignee", select: "name email avatar" },
   { path: "reporter", select: "name email avatar" },
@@ -127,13 +128,24 @@ export const createTask = async (
   if (input.assignee) await notifyTaskAssigned(task, input.assignee, auth);
 
   return task.populate(POPULATE);};
+/** { taskId -> how many documents point at it }, in one query instead of one per task */
+const countByTask = async (
+  model: Model<any>,
+  taskIds: Types.ObjectId[]
+): Promise<Map<string, number>> => {
+  if (taskIds.length === 0) return new Map();
+  const rows = await model.aggregate<{ _id: Types.ObjectId; n: number }>([
+    { $match: { task: { $in: taskIds } } },
+    { $group: { _id: "$task", n: { $sum: 1 } } },
+  ]);
+  return new Map(rows.map((r) => [r._id.toString(), r.n]));
+};
 
 export const listTasks = async (
   projectId: string,
   query: ListTasksQuery,
   auth: JwtPayload
-): Promise<ITask[]> => {
-  await assertProjectAccess(projectId, auth);
+): Promise<(Record<string, unknown> & { commentCount: number; attachmentCount: number })[]> => {  await assertProjectAccess(projectId, auth);
 
   const filter: Record<string, unknown> = {
     project: projectId,
@@ -146,9 +158,18 @@ export const listTasks = async (
     filter.title = { $regex: query.search, $options: "i" };
   }
 
-  return Task.find(filter)
+  const tasks = await Task.find(filter)
     .populate(POPULATE)
     .sort({ status: 1, position: 1 });
+
+  // Board cards show small comment / file counters
+  const ids = tasks.map((t) => t._id);
+  const [comments, files] = await Promise.all([countByTask(Comment, ids), countByTask(Attachment, ids)]);
+  return tasks.map((t) => ({
+    ...t.toObject(),
+    commentCount: comments.get(t._id.toString()) ?? 0,
+    attachmentCount: files.get(t._id.toString()) ?? 0,
+  }));
 };
 
 export const getTaskById = async (

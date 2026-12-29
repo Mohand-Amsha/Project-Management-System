@@ -1,136 +1,129 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import axios from "axios";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
+import { isAxiosError } from "axios";
+import { LinkIcon, Lock, LockKeyhole, ShieldCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { z } from "zod";
 
 import { getApiErrorMessage } from "@/lib/api";
 import { authService } from "@/services/auth.service";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
+import { AuthCard } from "./AuthCard";
+import { AuthInput } from "./AuthInput";
+import { AuthTransitionLink } from "./AuthTransitionLink";
+import { PasswordStrength } from "./PasswordStrength";
+import { SubmitButton, type SubmitStatus } from "./SubmitButton";
 
 const schema = z
   .object({
-    password: z.string().min(8, "Password must be at least 8 characters").max(72),
-    confirm: z.string(),
+    password: z.string().min(8, "Use at least 8 characters").max(72, "Use 72 characters or fewer"),
+    confirm: z.string().min(1, "Repeat your password"),
   })
-  .refine((v) => v.password === v.confirm, {
-    message: "Passwords do not match",
-    path: ["confirm"],
-  });
+  .refine((v) => v.password === v.confirm, { path: ["confirm"], message: "Passwords don't match" });
 type Values = z.infer<typeof schema>;
 
 function InvalidLink() {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-2xl">This link is not valid</CardTitle>
-        <CardDescription>
-          The reset link is invalid, has expired, or was already used. Ask for a new one.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        <Link href="/forgot-password" className="font-medium text-primary hover:underline">
-          Send a new reset link
-        </Link>
-        <div>
-          <Link href="/login" className="text-muted-foreground hover:underline">
-            Back to sign in
-          </Link>
-        </div>
-      </CardContent>
-    </Card>
+    <AuthCard
+      icon={LinkIcon}
+      title="This link is not valid"
+      description="It may have expired or already been used. Request a new one and try again."
+      footer={
+        <AuthTransitionLink href="/login" arrow="back" className="text-foreground">
+          Back to Sign in
+        </AuthTransitionLink>
+      }
+    >
+      <AuthTransitionLink
+        href="/forgot-password"
+        arrow="forward"
+        className="auth-cta w-full justify-center rounded-xl py-3 text-sm font-semibold text-white"
+      >
+        Request a new link
+      </AuthTransitionLink>
+    </AuthCard>
   );
 }
 
 export function ResetPasswordForm({ token }: { token?: string }) {
   const router = useRouter();
-  const [submitting, setSubmitting] = useState(false);
-  const [linkRejected, setLinkRejected] = useState(false);
+  const [status, setStatus] = useState<SubmitStatus>("idle");
+  const [shake, setShake] = useState(0);
+  const [invalid, setInvalid] = useState(false);
 
-  const form = useForm<Values>({
+  const {
+    register,
+    handleSubmit,
+    control,
+    formState: { errors },
+  } = useForm<Values>({
     resolver: zodResolver(schema),
+    mode: "onTouched",
     defaultValues: { password: "", confirm: "" },
   });
 
+  const password = useWatch({ control, name: "password" });
+  const confirm = useWatch({ control, name: "confirm" });
+  const mismatch = confirm.length > 0 && confirm !== password;
+  const matches = confirm.length > 0 && confirm === password && password.length >= 8;
+
+  if (!token || invalid) return <InvalidLink />;
+
   const onSubmit = async ({ password }: Values) => {
-    if (!token) return;
-    setSubmitting(true);
+    setStatus("loading");
     try {
       await authService.resetPassword({ token, password });
+      setStatus("success");
       toast.success("Password updated. Sign in with your new password.");
       router.push("/login");
     } catch (err) {
-      // 400 = the server does not accept this link (used, expired or made up)
-      if (axios.isAxiosError(err) && err.response?.status === 400 && /link/i.test(getApiErrorMessage(err))) {
-        setLinkRejected(true);
-      } else {
-        toast.error(getApiErrorMessage(err));
+      setStatus("idle");
+      if (isAxiosError(err) && err.response?.status === 400 && /link/i.test(getApiErrorMessage(err))) {
+        setInvalid(true);
+        return;
       }
-    } finally {
-      setSubmitting(false);
+      setShake((n) => n + 1);
+      toast.error(getApiErrorMessage(err));
     }
   };
 
-  if (!token || linkRejected) return <InvalidLink />;
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-2xl">Choose a new password</CardTitle>
-        <CardDescription>Use at least 8 characters.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="password"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>New password</FormLabel>
-                  <FormControl>
-                    <Input type="password" autoComplete="new-password" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="confirm"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Confirm new password</FormLabel>
-                  <FormControl>
-                    <Input type="password" autoComplete="new-password" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <Button type="submit" className="w-full" disabled={submitting}>
-              {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Update password
-            </Button>
-          </form>
-        </Form>
-      </CardContent>
-    </Card>
+    <AuthCard
+      icon={LockKeyhole}
+      title="Choose a new password"
+      description="Pick something you haven't used before."
+    >
+      <form onSubmit={handleSubmit(onSubmit, () => setShake((n) => n + 1))} noValidate className="space-y-1">
+        <AuthInput
+          label="New password"
+          icon={Lock}
+          type="password"
+          autoComplete="new-password"
+          error={errors.password?.message}
+          shake={shake}
+          {...register("password")}
+        />
+        <PasswordStrength value={password} />
+        <AuthInput
+          label="Confirm password"
+          icon={ShieldCheck}
+          type="password"
+          autoComplete="new-password"
+          error={errors.confirm?.message}
+          softError={mismatch ? "Passwords don't match" : undefined}
+          success={matches ? "Passwords match" : undefined}
+          shake={shake}
+          {...register("confirm")}
+        />
+        <div className="pt-2">
+          <SubmitButton status={status} loadingLabel="Saving…" successLabel="Password updated">
+            Update password
+          </SubmitButton>
+        </div>
+      </form>
+    </AuthCard>
   );
 }

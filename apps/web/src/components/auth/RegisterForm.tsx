@@ -1,174 +1,153 @@
 "use client";
 
-import { useState } from "react";
-import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import Link from "next/link";
+import { Building2, Lock, Mail, ShieldCheck, User, UserPlus } from "lucide-react";
+import { useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { z } from "zod";
 
 import { useAuth } from "@/context/AuthContext";
 import { getApiErrorMessage } from "@/lib/api";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { AuthCard } from "./AuthCard";
+import { AuthInput } from "./AuthInput";
+import { AuthTransitionLink } from "./AuthTransitionLink";
+import { PasswordStrength } from "./PasswordStrength";
+import { SubmitButton, type SubmitStatus } from "./SubmitButton";
 
-const registerSchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters").max(80),
-  email: z.string().email("Please enter a valid email"),
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(72),
-  organizationName: z
-    .string()
-    .min(2, "Organization name must be at least 2 characters")
-    .max(100),
-});
+const registerSchema = z
+  .object({
+    name: z.string().trim().min(2, "Use at least 2 characters").max(80, "Use 80 characters or fewer"),
+    email: z.string().min(1, "Enter your email").email("That doesn't look like an email address"),
+    organizationName: z
+      .string()
+      .trim()
+      .min(2, "Use at least 2 characters")
+      .max(100, "Use 100 characters or fewer"),
+    password: z.string().min(8, "Use at least 8 characters").max(72, "Use 72 characters or fewer"),
+    confirm: z.string().min(1, "Repeat your password"),
+  })
+  .refine((v) => v.password === v.confirm, {
+    path: ["confirm"],
+    message: "Passwords don't match",
+  });
 
 type RegisterFormValues = z.infer<typeof registerSchema>;
 
 export function RegisterForm() {
-  const { register } = useAuth();
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { register: signUp } = useAuth();
+  const [status, setStatus] = useState<SubmitStatus>("idle");
+  const [shake, setShake] = useState(0);
 
-  const form = useForm<RegisterFormValues>({
+  const {
+    register,
+    handleSubmit,
+    control,
+    formState: { errors },
+  } = useForm<RegisterFormValues>({
     resolver: zodResolver(registerSchema),
-    defaultValues: {
-      name: "",
-      email: "",
-      password: "",
-      organizationName: "",
-    },
+    mode: "onTouched",
+    defaultValues: { name: "", email: "", organizationName: "", password: "", confirm: "" },
   });
 
+  const password = useWatch({ control, name: "password" });
+  const confirm = useWatch({ control, name: "confirm" });
+  // Instant feedback while typing (no shake; the shake is for submit/blur)
+  const mismatch = confirm.length > 0 && confirm !== password;
+  const matches = confirm.length > 0 && confirm === password && password.length >= 8;
+
   const onSubmit = async (values: RegisterFormValues) => {
-    setIsSubmitting(true);
+    setStatus("loading");
     try {
-      await register(values);
-      toast.success("Account created! Welcome aboard 🎉");
+      // the confirm field is client-only: the API never sees it
+      await signUp({
+        name: values.name,
+        email: values.email,
+        organizationName: values.organizationName,
+        password: values.password,
+      });
+      setStatus("success");
+      toast.success("Account created. Welcome aboard!");
     } catch (err) {
+      setStatus("idle");
+      setShake((n) => n + 1);
       toast.error(getApiErrorMessage(err));
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-2xl">Create your account</CardTitle>
-        <CardDescription>
-          Start managing projects in seconds
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Full name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Mohamad Amsha" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="email"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Email</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="email"
-                      placeholder="you@example.com"
-                      autoComplete="email"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="password"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Password</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="password"
-                      placeholder="At least 8 characters"
-                      autoComplete="new-password"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="organizationName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Organization name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Acme Corp" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={isSubmitting}
-            >
-              {isSubmitting && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              )}
-              Create account
-            </Button>
-          </form>
-        </Form>
-
-        <p className="mt-6 text-center text-sm text-muted-foreground">
+    <AuthCard
+      icon={UserPlus}
+      title="Create your account"
+      description="Set up a workspace for your team in a minute."
+      footer={
+        <>
           Already have an account?{" "}
-          <Link
-            href="/login"
-            className="font-medium text-primary hover:underline"
-          >
+          <AuthTransitionLink href="/login" arrow="back" className="text-foreground">
             Sign in
-          </Link>
-        </p>
-      </CardContent>
-    </Card>
+          </AuthTransitionLink>
+        </>
+      }
+    >
+      <form
+        onSubmit={handleSubmit(onSubmit, () => setShake((n) => n + 1))}
+        noValidate
+        className="space-y-1"
+      >
+        <AuthInput
+          label="Full name"
+          icon={User}
+          autoComplete="name"
+          error={errors.name?.message}
+          shake={shake}
+          {...register("name")}
+        />
+        <AuthInput
+          label="Email"
+          icon={Mail}
+          type="email"
+          autoComplete="email"
+          inputMode="email"
+          error={errors.email?.message}
+          shake={shake}
+          {...register("email")}
+        />
+        <AuthInput
+          label="Workspace name"
+          icon={Building2}
+          autoComplete="organization"
+          hint="Your team or company. You can invite people later."
+          error={errors.organizationName?.message}
+          shake={shake}
+          {...register("organizationName")}
+        />
+        <AuthInput
+          label="Password"
+          icon={Lock}
+          type="password"
+          autoComplete="new-password"
+          error={errors.password?.message}
+          shake={shake}
+          {...register("password")}
+        />
+        <PasswordStrength value={password} />
+        <AuthInput
+          label="Confirm password"
+          icon={ShieldCheck}
+          type="password"
+          autoComplete="new-password"
+          error={errors.confirm?.message}
+          softError={mismatch ? "Passwords don't match" : undefined}
+          success={matches ? "Passwords match" : undefined}
+          shake={shake}
+          {...register("confirm")}
+        />
+        <div className="pt-2">
+          <SubmitButton status={status} loadingLabel="Creating account…" successLabel="Account created">
+            Create account
+          </SubmitButton>
+        </div>
+      </form>
+    </AuthCard>
   );
 }

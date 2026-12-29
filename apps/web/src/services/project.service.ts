@@ -27,4 +27,13 @@ export const projectService = {
     );
     return data.data;
   },
+    addLink: async (id: string, payload: { url: string; label?: string }): Promise<Project> => {
+    const { data } = await api.post<ApiResponse<Project>>(`/api/projects/${id}/links`, payload);
+    return data.data;
+  },
+  removeLink: async (id: string, linkId: string): Promise<Project> => {
+    const { data } = await api.delete<ApiResponse<Project>>(`/api/projects/${id}/links/${linkId}`);
+    return data.data;
+  },
+
 };

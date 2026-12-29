@@ -7,6 +7,12 @@ export type ProjectStatus =
   | "completed"
   | "archived";
 
+/** A pinned link shown as a chip in the project header (Figma, repo, staging...). */
+export interface IProjectLink {
+  _id: Types.ObjectId;
+  label: string;
+  url: string;
+}
 export interface IProject extends Document {
   _id: Types.ObjectId;
   name: string;
@@ -19,9 +25,14 @@ export interface IProject extends Document {
   startDate?: Date;
   dueDate?: Date;
   color: string;
+  links: Types.DocumentArray<IProjectLink>;
   createdAt: Date;
   updatedAt: Date;
 }
+const linkSchema = new Schema<IProjectLink>({
+  label: { type: String, required: true, trim: true, maxlength: 40 },
+  url: { type: String, required: true, trim: true, maxlength: 500 },
+});
 
 const projectSchema = new Schema<IProject>(
   {
@@ -76,6 +87,7 @@ const projectSchema = new Schema<IProject>(
       default: "#3b82f6",
       match: [/^#([0-9A-Fa-f]{3}){1,2}$/, "Invalid hex color"],
     },
+    links: { type: [linkSchema], default: [] },
   },
   { timestamps: true }
 );

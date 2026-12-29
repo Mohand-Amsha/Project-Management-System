@@ -25,8 +25,15 @@ export function ThemeToggle() {
     <Button
       variant="ghost"
       size="icon"
-      onClick={() => setTheme(isDark ? "light" : "dark")}
-      title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      onClick={() => {
+        // Fade the colours instead of snapping (skipped for people who asked for less motion)
+        const root = document.documentElement;
+        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          root.classList.add("theme-fade");
+          window.setTimeout(() => root.classList.remove("theme-fade"), 600);
+        }
+        setTheme(isDark ? "light" : "dark");
+      }}      title={isDark ? "Switch to light mode" : "Switch to dark mode"}
       aria-label="Toggle light and dark mode"
     >
       {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}

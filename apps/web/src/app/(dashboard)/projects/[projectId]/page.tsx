@@ -1,78 +1,75 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
+import { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { CalendarDays, CalendarRange, KanbanSquare, List, Users } from "lucide-react";
+
+import { DecisionsDrawer } from "@/components/decisions/DecisionsDrawer";
+import { ProjectHeader } from "@/components/projects/ProjectHeader";
+import { ProjectPulseBar } from "@/components/projects/ProjectPulseBar";
 import { LoadingSpinner } from "@/components/shared/LoadingSpinner";
-import { CreateTaskDialog } from "@/components/tasks/CreateTaskDialog";
 import { KanbanBoard } from "@/components/tasks/KanbanBoard";
 import { TaskListView } from "@/components/tasks/TaskListView";
-import { TaskTimelineView } from "@/components/tasks/TaskTimelineView";
 import { TaskCalendarView } from "@/components/tasks/TaskCalendarView";
+import { TaskTimelineView } from "@/components/tasks/TaskTimelineView";
+import { AssigneeFilter } from "@/components/workspace/AssigneeFilter";
+import { ProjectViewSwitcher, type ProjectView } from "@/components/workspace/ProjectViewSwitcher";
+import { TaskFocusView } from "@/components/workspace/TaskFocusView";
+import { TaskMatrixView } from "@/components/workspace/TaskMatrixView";
+import { TaskRoadmapView } from "@/components/workspace/TaskRoadmapView";
+import { useDecisions } from "@/hooks/useDecisions";
 import { useProject } from "@/hooks/useProject";
 import { useTasks } from "@/hooks/useTasks";
-import { cn } from "@/lib/utils";
 
-type View = "board" | "list" | "timeline" | "calendar";
-
-const VIEWS: { value: View; label: string; icon: typeof List }[] = [
-  { value: "board", label: "Board", icon: KanbanSquare },
-  { value: "list", label: "List", icon: List },
-  { value: "timeline", label: "Timeline", icon: CalendarRange },
-  { value: "calendar", label: "Calendar", icon: CalendarDays },
-];
+/** Views that can be narrowed to one team member */
+const FILTERABLE: ProjectView[] = ["board", "focus", "matrix", "roadmap"];
 
 export default function ProjectDetailPage() {
-  const { projectId } = useParams<{ projectId: string }>();
-  const [view, setView] = useState<View>("board");
+  const params = useParams<{ projectId: string }>();
+  const projectId = params?.projectId ?? "";  const [view, setView] = useState<ProjectView>("board");
+  const [assignee, setAssignee] = useState<string | null>(null);
+  const [decisionsOpen, setDecisionsOpen] = useState(false);
 
   const { data: project, isLoading: projectLoading } = useProject(projectId);
+  const { data: decisions } = useDecisions(projectId);
   const { data: tasks, isLoading: tasksLoading, isError: tasksError } = useTasks(projectId);
+
+  const allTasks = useMemo(() => tasks ?? [], [tasks]);
+  const filteredTasks = useMemo(
+    () => (assignee ? allTasks.filter((t) => t.assignee?._id === assignee) : allTasks),
+    [allTasks, assignee]
+  );
+
+  const assigneeName = project?.members.find((m) => m._id === assignee)?.name;
+  // Clicking an avatar on a card narrows the board to that person; clicking it again clears
+  const toggleAssignee = (id: string) => setAssignee((current) => (current === id ? null : id));
+
+  const openCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const t of allTasks) {
+      if (t.status !== "done" && t.assignee) counts[t.assignee._id] = (counts[t.assignee._id] ?? 0) + 1;
+    }
+    return counts;
+  }, [allTasks]);
 
   if (projectLoading) return <LoadingSpinner />;
   if (!project) return <div className="text-red-500">Failed to load project.</div>;
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="h-4 w-4 rounded-full" style={{ backgroundColor: project.color }} />
-            <h1 className="text-3xl font-bold">{project.name}</h1>
-            <span className="text-sm font-mono text-muted-foreground bg-muted px-2 py-1 rounded">
-              {project.key}
-            </span>
-          </div>
-          <p className="text-muted-foreground mt-1">{project.description}</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Link
-            href={`/projects/${project._id}/members`}
-            className="inline-flex h-9 items-center gap-1.5 rounded-4xl border border-border bg-background px-3 text-sm font-medium hover:bg-muted"
-          >
-            <Users className="h-4 w-4" /> Members ({project.members.length})
-          </Link>
-          <CreateTaskDialog projectId={project._id} />
-        </div>
-      </div>
+      <ProjectHeader
+        project={project}
+        decisionCount={decisions?.length ?? 0}
+        decisionsOpen={decisionsOpen}
+        onToggleDecisions={() => setDecisionsOpen((v) => !v)}
+      />
 
-      <div className="inline-flex rounded-lg border bg-muted/40 p-1" role="tablist" aria-label="Task view">
-        {VIEWS.map(({ value, label, icon: Icon }) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={view === value}
-            onClick={() => setView(value)}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-              view === value && "bg-background text-foreground shadow-sm"
-            )}
-          >
-            <Icon className="h-4 w-4" /> {label}
-          </button>
-        ))}
+      <ProjectPulseBar tasks={allTasks} loading={tasksLoading} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <ProjectViewSwitcher value={view} onChange={setView} />
+        {FILTERABLE.includes(view) && (
+          <AssigneeFilter members={project.members} value={assignee} onChange={setAssignee} counts={openCounts} />
+        )}
       </div>
 
       {tasksLoading ? (
@@ -81,12 +78,37 @@ export default function ProjectDetailPage() {
         <div className="text-red-500">Failed to load tasks.</div>
       ) : (
         <>
-          {view === "board" && <KanbanBoard projectId={project._id} tasks={tasks ?? []} />}
-          {view === "list" && <TaskListView projectId={project._id} tasks={tasks ?? []} />}
-          {view === "timeline" && <TaskTimelineView projectId={project._id} tasks={tasks ?? []} />}
-          {view === "calendar" && <TaskCalendarView projectId={project._id} tasks={tasks ?? []} />} 
+          {view === "board" && (
+            <>
+              {assignee && assigneeName && (
+                <p className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+                  Showing tasks assigned to <span className="font-medium text-foreground">{assigneeName}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAssignee(null)}
+                    className="rounded-md px-1.5 py-0.5 text-xs font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    Clear
+                  </button>
+                </p>
+              )}
+              <KanbanBoard
+                projectId={project._id}
+                tasks={filteredTasks}
+                activeAssigneeId={assignee}
+                onFilterAssignee={toggleAssignee}
+              />
+            </>
+          )}          {view === "focus" && <TaskFocusView projectId={project._id} tasks={filteredTasks} />}
+          {view === "matrix" && <TaskMatrixView projectId={project._id} tasks={filteredTasks} />}
+          {view === "roadmap" && <TaskRoadmapView projectId={project._id} tasks={filteredTasks} />}
+          {view === "list" && <TaskListView projectId={project._id} tasks={allTasks} />}
+          {view === "timeline" && <TaskTimelineView projectId={project._id} tasks={allTasks} />}
+          {view === "calendar" && <TaskCalendarView projectId={project._id} tasks={allTasks} />}
         </>
       )}
+
+      <DecisionsDrawer projectId={project._id} open={decisionsOpen} onOpenChange={setDecisionsOpen} />
     </div>
   );
 }

@@ -6,6 +6,8 @@ import { MobileNav } from "@/components/layout/MobileNav";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { LogOut, User as UserIcon } from "lucide-react";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { CommandTrigger } from "@/components/command/CommandTrigger";
+
 export function Topbar() {
   const { user, logout } = useAuth();
 
@@ -15,6 +17,11 @@ export function Topbar() {
         <MobileNav />
       </div>
       <div className="flex items-center gap-2 md:gap-4">
+        <div className="flex items-center gap-2 md:gap-4">
+          <CommandTrigger />
+          <div className="flex items-center gap-2 text-sm">
+          </div>
+        </div>
         <div className="flex items-center gap-2 text-sm">
           <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center">
             <UserIcon className="h-4 w-4 text-primary" />

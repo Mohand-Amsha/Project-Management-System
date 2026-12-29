@@ -1,140 +1,101 @@
 "use client";
 
+import { zodResolver } from "@hookform/resolvers/zod";
+import { KeyRound, Lock, Mail } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import Link from "next/link";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { z } from "zod";
 
 import { useAuth } from "@/context/AuthContext";
 import { getApiErrorMessage } from "@/lib/api";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { AuthCard } from "./AuthCard";
+import { AuthInput } from "./AuthInput";
+import { AuthTransitionLink } from "./AuthTransitionLink";
+import { SubmitButton, type SubmitStatus } from "./SubmitButton";
 
 const loginSchema = z.object({
-  email: z.string().email("Please enter a valid email"),
-  password: z.string().min(1, "Password is required"),
+  email: z.string().min(1, "Enter your email").email("That doesn't look like an email address"),
+  password: z.string().min(1, "Enter your password"),
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
 export function LoginForm() {
   const { login } = useAuth();
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [status, setStatus] = useState<SubmitStatus>("idle");
+  const [shake, setShake] = useState(0);
 
-  const form = useForm<LoginFormValues>({
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
+    mode: "onTouched",
     defaultValues: { email: "", password: "" },
   });
 
   const onSubmit = async (values: LoginFormValues) => {
-    setIsSubmitting(true);
+    setStatus("loading");
     try {
-      await login(values);
+      await login(values); // AuthContext stores the tokens and navigates right away
+      setStatus("success");
       toast.success("Welcome back!");
     } catch (err) {
+      setStatus("idle");
+      setShake((n) => n + 1);
       toast.error(getApiErrorMessage(err));
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-2xl">Welcome back</CardTitle>
-        <CardDescription>
-          Sign in to your account to continue
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <FormField
-              control={form.control}
-              name="email"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Email</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="email"
-                      placeholder="you@example.com"
-                      autoComplete="email"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="password"
-              render={({ field }) => (
-                <FormItem>
-                  <div className="flex items-center justify-between">
-                    <FormLabel>Password</FormLabel>
-                    <Link
-                      href="/forgot-password"
-                      className="text-xs text-muted-foreground hover:text-primary hover:underline"
-                    >
-                      Forgot password?
-                    </Link>
-                  </div>                  <FormControl>
-                    <Input
-                      type="password"
-                      placeholder="••••••••"
-                      autoComplete="current-password"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={isSubmitting}
-            >
-              {isSubmitting && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              )}
-              Sign in
-            </Button>
-          </form>
-        </Form>
-
-        <p className="mt-6 text-center text-sm text-muted-foreground">
-          Don&apos;t have an account?{" "}
-          <Link
-            href="/register"
-            className="font-medium text-primary hover:underline"
-          >
-            Sign up
-          </Link>
-        </p>
-      </CardContent>
-    </Card>
+    <AuthCard
+      icon={KeyRound}
+      title="Welcome back"
+      description="Sign in to pick up where you left off."
+      footer={
+        <>
+          New to ProjectFlow?{" "}
+          <AuthTransitionLink href="/register" arrow="forward" className="text-foreground">
+            Create an account
+          </AuthTransitionLink>
+        </>
+      }
+    >
+      <form
+        onSubmit={handleSubmit(onSubmit, () => setShake((n) => n + 1))}
+        noValidate
+        className="space-y-1"
+      >
+        <AuthInput
+          label="Email"
+          icon={Mail}
+          type="email"
+          autoComplete="email"
+          inputMode="email"
+          error={errors.email?.message}
+          shake={shake}
+          {...register("email")}
+        />
+        <AuthInput
+          label="Password"
+          icon={Lock}
+          type="password"
+          autoComplete="current-password"
+          error={errors.password?.message}
+          shake={shake}
+          {...register("password")}
+        />
+        <div className="-mt-1 flex justify-end pb-3">
+          <AuthTransitionLink href="/forgot-password" className="text-sm text-muted-foreground hover:text-foreground">
+            Forgot password?
+          </AuthTransitionLink>
+        </div>
+        <SubmitButton status={status} loadingLabel="Signing in…" successLabel="Signed in">
+          Sign in
+        </SubmitButton>
+      </form>
+    </AuthCard>
   );
 }

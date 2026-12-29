@@ -58,8 +58,16 @@ function findColumn(columns: Columns, id: UniqueIdentifier): TaskStatus | undefi
   return COLUMN_IDS.find((status) => columns[status].some((t) => t._id === id));
 }
 
-export function KanbanBoard({ projectId, tasks }: { projectId: string; tasks: Task[] }) {
-  const router = useRouter();
+interface KanbanBoardProps {
+  projectId: string;
+  tasks: Task[];
+  /** The person the board is currently narrowed to, if any */
+  activeAssigneeId?: string | null;
+  /** Called when someone clicks an avatar on a card */
+  onFilterAssignee?: (id: string) => void;
+}
+
+export function KanbanBoard({ projectId, tasks, activeAssigneeId, onFilterAssignee }: KanbanBoardProps) {  const router = useRouter();
   const queryClient = useQueryClient();
   const moveTask = useMoveTask(projectId);
 
@@ -194,6 +202,8 @@ export function KanbanBoard({ projectId, tasks }: { projectId: string; tasks: Ta
             label={label}
             tasks={columns[status]}
             onOpenTask={openTask}
+            activeAssigneeId={activeAssigneeId}
+            onFilterAssignee={onFilterAssignee}
           />
         ))}
       </div>

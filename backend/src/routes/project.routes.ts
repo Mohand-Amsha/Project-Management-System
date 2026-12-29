@@ -8,6 +8,8 @@ import {
   projectIdSchema,
   addMembersSchema,
 } from "../validators/project.validator.js";
+import * as linkController from "../controllers/link.controller.js";
+import { addLinkSchema, removeLinkSchema } from "../validators/link.validator.js";
 
 const router = Router();
 
@@ -35,5 +37,7 @@ router.delete(
   "/:id/members/:userId",
   projectController.removeMember
 );
-
+// Pinned links (Figma, repo, staging...) shown in the project header
+router.post("/:id/links", validate(addLinkSchema), linkController.add);
+router.delete("/:id/links/:linkId", validate(removeLinkSchema), linkController.remove);
 export default router;

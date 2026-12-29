@@ -7,3 +7,4 @@ export { Comment, type IComment } from "./Comment.js";
 export { Notification, type INotification } from "./Notification.js";
 export { Attachment, type IAttachment } from "./Attachment.js";
 export { PasswordReset, type IPasswordReset } from "./PasswordReset.js";
+export { Decision, type IDecision } from "./Decision.js";

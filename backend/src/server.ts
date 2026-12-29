@@ -19,7 +19,7 @@ import { initSocket } from "./sockets/index.js";
 import notificationRoutes from "./routes/notification.routes.js";
 import { attachmentRoutes, taskAttachmentRoutes } from "./routes/attachment.routes.js";
 import { mountRateLimits } from "./middleware/rateLimiter.js";
-
+import { decisionRoutes, projectDecisionRoutes } from "./routes/decision.routes.js";
 
 const app = express();
 
@@ -48,7 +48,8 @@ app.use("/api/members", memberRoutes);
 app.use("/api/organization", organizationRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/projects", projectRoutes);
-app.use("/api/tasks/:taskId/comments", taskCommentRoutes);
+app.use("/api/projects/:projectId/decisions", projectDecisionRoutes);
+app.use("/api/decisions", decisionRoutes);app.use("/api/tasks/:taskId/comments", taskCommentRoutes);
 app.use("/api/comments", commentRoutes);
 app.use("/api/tasks/:taskId/attachments", taskAttachmentRoutes);
 app.use("/api/attachments", attachmentRoutes);

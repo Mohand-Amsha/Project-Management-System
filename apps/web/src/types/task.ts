@@ -28,6 +28,9 @@ export interface Task {
   startDate?: string | null ;
   dueDate?: string | null;
   completedAt?: string | null;
+  /** How many comments / files the task has (sent with the project's task list) */
+  commentCount?: number;
+  attachmentCount?: number;
   createdAt: string;
   updatedAt: string;
 }
